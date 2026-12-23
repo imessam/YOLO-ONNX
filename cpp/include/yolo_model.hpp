@@ -87,6 +87,18 @@ private:
                    float confidence_threshold, float iou_threshold,
                    int max_number_boxes) const;
 
+  static void
+  postprocessEnd2End(const cv::Mat &raw, const LetterboxInfo &info,
+                     int origin_height, int origin_width,
+                     std::vector<detectiondata::Detection> &detections,
+                     float confidence_threshold, int max_number_boxes);
+
+  static void postprocessNms(const cv::Mat &raw, const LetterboxInfo &info,
+                             int origin_height, int origin_width,
+                             std::vector<detectiondata::Detection> &detections,
+                             float confidence_threshold, float iou_threshold,
+                             int max_number_boxes);
+
   std::string my_name_ = "YOLOModel";
   std::unique_ptr<OnnxRuntimeSession> ort_session_;
   int input_channels_{3};
@@ -94,6 +106,17 @@ private:
   int input_width_{DEFAULT_INPUT_SIZE};
   YoloOutputFormat output_format_{YoloOutputFormat::AUTO};
   std::vector<std::string> class_names_;
+
+  static constexpr float NMS_CLASS_OFFSET = 7680.0F;
+  static constexpr float PIXEL_SCALE = 1.0F / 255.0F;
+  static constexpr float HALF = 0.5F;
+  static constexpr size_t RGB_CHANNELS = 3U;
+  static constexpr int BOX_COORD_COUNT = 4;
+  static constexpr int MIN_NMS_ATTRS = 5;
+  static constexpr int END2END_COLS = 6;
+  static constexpr size_t END2END_SCORE_IDX = 4U;
+  static constexpr size_t END2END_CLASS_IDX = 5U;
+  static constexpr size_t TENSOR_DIMS_4D = 4U;
 };
 
 } // namespace yolo

@@ -6,69 +6,179 @@
 #include <cstdint>
 #include <fstream>
 #include <iomanip>
-#include <numeric>
 #include <sstream>
 
 namespace yolo {
 
+namespace {
+
+class UtilsDetail {
+public:
+  static auto classColor(int class_id) -> cv::Scalar {
+    const auto hash = static_cast<uint32_t>(class_id) * KNUTH_HASH_PRIME;
+    return {static_cast<double>(hash & BYTE_MASK),
+            static_cast<double>((hash >> GREEN_SHIFT) & BYTE_MASK),
+            static_cast<double>((hash >> RED_SHIFT) & BYTE_MASK)};
+  }
+
+  static void letterBox(const cv::Mat &image, cv::Mat &out_image,
+                        const cv::Size &target_size, LetterboxInfo &info,
+                        const cv::Scalar &pad_color) {
+    const auto orig_w = static_cast<float>(image.cols);
+    const auto orig_h = static_cast<float>(image.rows);
+    const auto target_w = static_cast<float>(target_size.width);
+    const auto target_h = static_cast<float>(target_size.height);
+
+    const float ratio = std::min(target_h / orig_h, target_w / orig_w);
+    const int new_unpad_w = static_cast<int>(std::round(orig_w * ratio));
+    const int new_unpad_h = static_cast<int>(std::round(orig_h * ratio));
+
+    const float pad_w = (target_w - static_cast<float>(new_unpad_w)) * HALF;
+    const float pad_h = (target_h - static_cast<float>(new_unpad_h)) * HALF;
+
+    cv::Mat resized;
+    if (image.cols != new_unpad_w || image.rows != new_unpad_h) {
+      cv::resize(image, resized, cv::Size(new_unpad_w, new_unpad_h), 0, 0,
+                 cv::INTER_LINEAR);
+    } else {
+      resized = image;
+    }
+
+    const int top = static_cast<int>(std::round(pad_h - LETTERBOX_ROUND_MARGIN));
+    int bottom = static_cast<int>(std::round(pad_h + LETTERBOX_ROUND_MARGIN));
+    const int left = static_cast<int>(std::round(pad_w - LETTERBOX_ROUND_MARGIN));
+    int right = static_cast<int>(std::round(pad_w + LETTERBOX_ROUND_MARGIN));
+
+    // Ensure exact target_size output even on odd rounding edge cases
+    bottom += target_size.height - (new_unpad_h + top + bottom);
+    right += target_size.width - (new_unpad_w + left + right);
+
+    cv::copyMakeBorder(resized, out_image, top, bottom, left, right,
+                       cv::BORDER_CONSTANT, pad_color);
+
+    info.ratio = ratio;
+    info.pad_x = (target_w - (orig_w * ratio)) * HALF;
+    info.pad_y = (target_h - (orig_h * ratio)) * HALF;
+    info.input_width = target_size.width;
+    info.input_height = target_size.height;
+  }
+
+  static void drawDetections(
+      const cv::Mat &image,
+      const std::vector<detectiondata::Detection> &detections, cv::Mat &output,
+      const std::vector<std::string> &class_names, double fps) {
+    output = image.clone();
+
+    cv::Mat overlay;
+    bool has_masks = false;
+    for (const auto &det : detections) {
+      if (!det.mask.empty()) {
+        cv::Mat mask_view = detectiondata::maskToCvMatView(det.mask);
+        if (mask_view.size() == output.size()) {
+          if (!has_masks) {
+            overlay = output.clone();
+            has_masks = true;
+          }
+          overlay.setTo(classColor(det.class_id), mask_view);
+        }
+      }
+    }
+    if (has_masks) {
+      cv::addWeighted(overlay, MASK_BLEND_ALPHA, output, 1.0 - MASK_BLEND_ALPHA,
+                      0.0, output);
+    }
+
+    for (const auto &det : detections) {
+      const auto &box = det.box;
+      const cv::Scalar color = classColor(det.class_id);
+
+      cv::rectangle(output,
+                    cv::Rect(box.x_left, box.y_top, box.width, box.height),
+                    color, BOX_THICKNESS);
+
+      std::string label;
+      if (det.class_id >= 0 &&
+          static_cast<size_t>(det.class_id) < class_names.size()) {
+        label = class_names[static_cast<size_t>(det.class_id)];
+      } else {
+        label = "class_" + std::to_string(det.class_id);
+      }
+
+      std::ostringstream stream;
+      stream << label << " " << std::fixed << std::setprecision(2) << det.conf;
+      const std::string text = stream.str();
+
+      int baseline = 0;
+      const cv::Size text_size = cv::getTextSize(
+          text, cv::FONT_HERSHEY_SIMPLEX, LABEL_FONT_SCALE, 1, &baseline);
+      const int label_top =
+          std::max(0, box.y_top - text_size.height - LABEL_PAD_PX);
+
+      cv::rectangle(output, cv::Point(box.x_left, label_top),
+                    cv::Point(box.x_left + text_size.width + LABEL_PAD_PX,
+                              label_top + text_size.height + LABEL_PAD_PX),
+                    color, -1);
+      cv::putText(output, text,
+                  cv::Point(box.x_left + LABEL_TEXT_OFFSET_X,
+                            label_top + text_size.height + LABEL_TEXT_OFFSET_Y),
+                  cv::FONT_HERSHEY_SIMPLEX, LABEL_FONT_SCALE,
+                  cv::Scalar(MAX_CHANNEL_VALUE, MAX_CHANNEL_VALUE,
+                             MAX_CHANNEL_VALUE),
+                  1, cv::LINE_AA);
+    }
+
+    if (fps >= 0.0) {
+      std::ostringstream stream;
+      stream << "FPS: " << std::fixed << std::setprecision(1) << fps;
+      cv::putText(output, stream.str(), cv::Point(FPS_ORG_X, FPS_ORG_Y),
+                  cv::FONT_HERSHEY_SIMPLEX, FPS_FONT_SCALE,
+                  cv::Scalar(0, MAX_CHANNEL_VALUE, 0), FPS_THICKNESS);
+    }
+  }
+
+private:
+  static constexpr float HALF = 0.5F;
+  static constexpr float LETTERBOX_ROUND_MARGIN = 0.1F;
+  static constexpr uint32_t KNUTH_HASH_PRIME = 2654435761U;
+  static constexpr uint32_t BYTE_MASK = 0xFFU;
+  static constexpr uint32_t GREEN_SHIFT = 8U;
+  static constexpr uint32_t RED_SHIFT = 16U;
+  static constexpr double MASK_BLEND_ALPHA = 0.5;
+  static constexpr int BOX_THICKNESS = 2;
+  static constexpr double LABEL_FONT_SCALE = 0.55;
+  static constexpr int LABEL_PAD_PX = 6;
+  static constexpr int LABEL_TEXT_OFFSET_X = 3;
+  static constexpr int LABEL_TEXT_OFFSET_Y = 2;
+  static constexpr int MAX_CHANNEL_VALUE = 255;
+  static constexpr int FPS_ORG_X = 20;
+  static constexpr int FPS_ORG_Y = 40;
+  static constexpr double FPS_FONT_SCALE = 1.2;
+  static constexpr int FPS_THICKNESS = 2;
+};
+
+} // namespace
+
 void letterBox(const cv::Mat &image, cv::Mat &out_image,
                const cv::Size &target_size, LetterboxInfo &info,
                const cv::Scalar &pad_color) {
-  const auto orig_w = static_cast<float>(image.cols);
-  const auto orig_h = static_cast<float>(image.rows);
-  const auto target_w = static_cast<float>(target_size.width);
-  const auto target_h = static_cast<float>(target_size.height);
-
-  const float ratio = std::min(target_h / orig_h, target_w / orig_w);
-  const int new_unpad_w = static_cast<int>(std::round(orig_w * ratio));
-  const int new_unpad_h = static_cast<int>(std::round(orig_h * ratio));
-
-  const float dw = (target_w - static_cast<float>(new_unpad_w)) * 0.5F;
-  const float dh = (target_h - static_cast<float>(new_unpad_h)) * 0.5F;
-
-  cv::Mat resized;
-  if (image.cols != new_unpad_w || image.rows != new_unpad_h) {
-    cv::resize(image, resized, cv::Size(new_unpad_w, new_unpad_h), 0, 0,
-               cv::INTER_LINEAR);
-  } else {
-    resized = image;
-  }
-
-  constexpr float kMargin = 0.1F;
-  const int top = static_cast<int>(std::round(dh - kMargin));
-  int bottom = static_cast<int>(std::round(dh + kMargin));
-  const int left = static_cast<int>(std::round(dw - kMargin));
-  int right = static_cast<int>(std::round(dw + kMargin));
-
-  // Ensure exact target_size output even on odd rounding edge cases
-  bottom += target_size.height - (new_unpad_h + top + bottom);
-  right += target_size.width - (new_unpad_w + left + right);
-
-  cv::copyMakeBorder(resized, out_image, top, bottom, left, right,
-                     cv::BORDER_CONSTANT, pad_color);
-
-  info.ratio = ratio;
-  info.pad_x = (target_w - (orig_w * ratio)) * 0.5F;
-  info.pad_y = (target_h - (orig_h * ratio)) * 0.5F;
-  info.input_width = target_size.width;
-  info.input_height = target_size.height;
+  UtilsDetail::letterBox(image, out_image, target_size, info, pad_color);
 }
 
-auto scaleBoxFromLetterbox(float x1, float y1, float x2, float y2,
-                           const LetterboxInfo &info, int orig_width,
-                           int orig_height) -> cv::Rect2f {
+auto scaleBoxFromLetterbox(float box_x1, float box_y1, float box_x2,
+                           float box_y2, const LetterboxInfo &info,
+                           int orig_width, int orig_height) -> cv::Rect2f {
   const float inv_ratio = info.ratio > 0.0F ? (1.0F / info.ratio) : 1.0F;
   const auto max_w = static_cast<float>(orig_width);
   const auto max_h = static_cast<float>(orig_height);
 
-  float sx1 = std::clamp((x1 - info.pad_x) * inv_ratio, 0.0F, max_w);
-  float sy1 = std::clamp((y1 - info.pad_y) * inv_ratio, 0.0F, max_h);
-  float sx2 = std::clamp((x2 - info.pad_x) * inv_ratio, 0.0F, max_w);
-  float sy2 = std::clamp((y2 - info.pad_y) * inv_ratio, 0.0F, max_h);
+  const float sx1 = std::clamp((box_x1 - info.pad_x) * inv_ratio, 0.0F, max_w);
+  const float sy1 = std::clamp((box_y1 - info.pad_y) * inv_ratio, 0.0F, max_h);
+  const float sx2 = std::clamp((box_x2 - info.pad_x) * inv_ratio, 0.0F, max_w);
+  const float sy2 = std::clamp((box_y2 - info.pad_y) * inv_ratio, 0.0F, max_h);
 
-  const float w = std::max(0.0F, sx2 - sx1);
-  const float h = std::max(0.0F, sy2 - sy1);
-  return {sx1, sy1, w, h};
+  const float box_w = std::max(0.0F, sx2 - sx1);
+  const float box_h = std::max(0.0F, sy2 - sy1);
+  return {sx1, sy1, box_w, box_h};
 }
 
 void nmsBoxes(const std::vector<cv::Rect2f> &boxes,
@@ -82,9 +192,9 @@ void nmsBoxes(const std::vector<cv::Rect2f> &boxes,
 
   std::vector<int> sorted;
   sorted.reserve(num_boxes);
-  for (size_t i = 0; i < num_boxes; ++i) {
-    if (scores[i] > score_threshold) {
-      sorted.push_back(static_cast<int>(i));
+  for (size_t idx = 0; idx < num_boxes; ++idx) {
+    if (scores[idx] > score_threshold) {
+      sorted.push_back(static_cast<int>(idx));
     }
   }
   if (sorted.empty()) {
@@ -92,48 +202,49 @@ void nmsBoxes(const std::vector<cv::Rect2f> &boxes,
   }
 
   std::sort(sorted.begin(), sorted.end(),
-            [&scores](int a, int b) { return scores[a] > scores[b]; });
+            [&scores](int lhs, int rhs) { return scores[lhs] > scores[rhs]; });
 
   std::vector<float> areas(num_boxes, 0.0F);
-  for (size_t i = 0; i < num_boxes; ++i) {
-    areas[i] = std::max(0.0F, boxes[i].width) * std::max(0.0F, boxes[i].height);
+  for (size_t idx = 0; idx < num_boxes; ++idx) {
+    areas[idx] =
+        std::max(0.0F, boxes[idx].width) * std::max(0.0F, boxes[idx].height);
   }
 
   std::vector<uint8_t> suppressed(num_boxes, 0);
 
-  for (size_t i = 0; i < sorted.size(); ++i) {
-    const int curr = sorted[i];
+  for (size_t outer = 0; outer < sorted.size(); ++outer) {
+    const int curr = sorted[outer];
     if (suppressed[curr] != 0) {
       continue;
     }
     indices.push_back(curr);
 
-    const auto &b1 = boxes[curr];
-    const float x1_max = b1.x;
-    const float y1_max = b1.y;
-    const float x2_max = b1.x + b1.width;
-    const float y2_max = b1.y + b1.height;
+    const auto &box_a = boxes[curr];
+    const float x1_max = box_a.x;
+    const float y1_max = box_a.y;
+    const float x2_max = box_a.x + box_a.width;
+    const float y2_max = box_a.y + box_a.height;
     const float area1 = areas[curr];
 
-    for (size_t j = i + 1; j < sorted.size(); ++j) {
-      const int cand = sorted[j];
+    for (size_t inner = outer + 1; inner < sorted.size(); ++inner) {
+      const int cand = sorted[inner];
       if (suppressed[cand] != 0) {
         continue;
       }
 
-      const auto &b2 = boxes[cand];
-      const float ix1 = std::max(x1_max, b2.x);
-      const float iy1 = std::max(y1_max, b2.y);
-      const float ix2 = std::min(x2_max, b2.x + b2.width);
-      const float iy2 = std::min(y2_max, b2.y + b2.height);
+      const auto &box_b = boxes[cand];
+      const float ix1 = std::max(x1_max, box_b.x);
+      const float iy1 = std::max(y1_max, box_b.y);
+      const float ix2 = std::min(x2_max, box_b.x + box_b.width);
+      const float iy2 = std::min(y2_max, box_b.y + box_b.height);
 
-      const float iw = ix2 - ix1;
-      const float ih = iy2 - iy1;
-      if (iw <= 0.0F || ih <= 0.0F) {
+      const float inter_w = ix2 - ix1;
+      const float inter_h = iy2 - iy1;
+      if (inter_w <= 0.0F || inter_h <= 0.0F) {
         continue;
       }
 
-      const float inter = iw * ih;
+      const float inter = inter_w * inter_h;
       const float union_area = area1 + areas[cand] - inter;
       const float iou = union_area > 0.0F ? (inter / union_area) : 0.0F;
       if (iou > iou_threshold) {
@@ -171,73 +282,7 @@ void drawDetections(const cv::Mat &image,
                     const std::vector<detectiondata::Detection> &detections,
                     cv::Mat &output,
                     const std::vector<std::string> &class_names, double fps) {
-  output = image.clone();
-
-  auto class_color = [](int id) -> cv::Scalar {
-    const auto h = static_cast<uint32_t>(id) * 2654435761U;
-    return cv::Scalar((h & 0xFFU), ((h >> 8U) & 0xFFU), ((h >> 16U) & 0xFFU));
-  };
-
-  cv::Mat overlay;
-  bool has_masks = false;
-  for (const auto &det : detections) {
-    if (!det.mask.empty()) {
-      cv::Mat mask_view = detectiondata::maskToCvMatView(det.mask);
-      if (mask_view.size() == output.size()) {
-        if (!has_masks) {
-          overlay = output.clone();
-          has_masks = true;
-        }
-        overlay.setTo(class_color(det.class_id), mask_view);
-      }
-    }
-  }
-  if (has_masks) {
-    constexpr double alpha = 0.5;
-    cv::addWeighted(overlay, alpha, output, 1.0 - alpha, 0.0, output);
-  }
-
-  for (const auto &det : detections) {
-    const auto &box = det.box;
-    const cv::Scalar color = class_color(det.class_id);
-
-    cv::rectangle(output,
-                  cv::Rect(box.x_left, box.y_top, box.width, box.height), color,
-                  2);
-
-    std::string label;
-    if (det.class_id >= 0 &&
-        static_cast<size_t>(det.class_id) < class_names.size()) {
-      label = class_names[static_cast<size_t>(det.class_id)];
-    } else {
-      label = "class_" + std::to_string(det.class_id);
-    }
-
-    std::ostringstream oss;
-    oss << label << " " << std::fixed << std::setprecision(2) << det.conf;
-    const std::string text = oss.str();
-
-    int baseline = 0;
-    const cv::Size text_size =
-        cv::getTextSize(text, cv::FONT_HERSHEY_SIMPLEX, 0.55, 1, &baseline);
-    const int label_top = std::max(0, box.y_top - text_size.height - 6);
-
-    cv::rectangle(output, cv::Point(box.x_left, label_top),
-                  cv::Point(box.x_left + text_size.width + 6,
-                            label_top + text_size.height + 6),
-                  color, -1);
-    cv::putText(output, text,
-                cv::Point(box.x_left + 3, label_top + text_size.height + 2),
-                cv::FONT_HERSHEY_SIMPLEX, 0.55, cv::Scalar(255, 255, 255), 1,
-                cv::LINE_AA);
-  }
-
-  if (fps >= 0.0) {
-    std::ostringstream oss;
-    oss << "FPS: " << std::fixed << std::setprecision(1) << fps;
-    cv::putText(output, oss.str(), cv::Point(20, 40), cv::FONT_HERSHEY_SIMPLEX,
-                1.2, cv::Scalar(0, 255, 0), 2);
-  }
+  UtilsDetail::drawDetections(image, detections, output, class_names, fps);
 }
 
 } // namespace yolo

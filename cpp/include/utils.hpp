@@ -30,7 +30,8 @@ void letterBox(const cv::Mat &image, cv::Mat &out_image,
  *
  * Returns cv::Rect2f(x_left, y_top, width, height) clamped to [0, orig_w] x [0, orig_h].
  */
-[[nodiscard]] auto scaleBoxFromLetterbox(float x1, float y1, float x2, float y2,
+[[nodiscard]] auto scaleBoxFromLetterbox(float box_x1, float box_y1,
+                                         float box_x2, float box_y2,
                                          const LetterboxInfo &info,
                                          int orig_width, int orig_height)
     -> cv::Rect2f;

@@ -28,5 +28,6 @@
 ### Build System, Tests & Docs
 
 - **chore:** modernize C++20 CMake build with `ONNXRUNTIME_POSSIBLE_PATHS` auto-discovery, system `GTest` preference with `FetchContent` fallback, and opt-in `clang-tidy` (`-DENABLE_CLANG_TIDY=OFF`, never runs `--fix`)
+- **refactor:** resolve all `clang-tidy` warnings using `private: static constexpr` member constants, `std::span`, `std::array`, and private member helpers (zero warnings with `-DENABLE_CLANG_TIDY=ON`)
 - **test:** add C++ GTest suites (`test_utils`, `test_model` covering synthetic FP32/FP16 NMS, END2END, and real `yolo11n.onnx`), Python `pytest python/tests/`, and PyTorch vs. Python ONNX vs. C++ ONNX equivalence suite (`tests/test_equivalence.py`)
 - **docs:** add MkDocs Material site (`mkdocs.yml`, `docs/`, `.github/workflows/deploy-docs.yml`), `changes.md`, and updated `README.md` with verified accuracy and CPU benchmark numbers
