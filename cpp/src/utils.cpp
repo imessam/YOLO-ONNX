@@ -1,6 +1,6 @@
 #include "utils.hpp"
 #include "detection_cv.hpp"
-#include "logger.hpp"
+#include "cv_core/logger.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -201,8 +201,9 @@ void nmsBoxes(const std::vector<cv::Rect2f> &boxes,
     return;
   }
 
-  std::sort(sorted.begin(), sorted.end(),
-            [&scores](int lhs, int rhs) { return scores[lhs] > scores[rhs]; });
+  std::ranges::sort(sorted, [&scores](int lhs, int rhs) -> bool {
+    return scores[lhs] > scores[rhs];
+  });
 
   std::vector<float> areas(num_boxes, 0.0F);
   for (size_t idx = 0; idx < num_boxes; ++idx) {

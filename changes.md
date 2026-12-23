@@ -31,3 +31,11 @@
 - **refactor:** resolve all `clang-tidy` warnings using `private: static constexpr` member constants, `std::span`, `std::array`, and private member helpers (zero warnings with `-DENABLE_CLANG_TIDY=ON`)
 - **test:** add C++ GTest suites (`test_utils`, `test_model` covering synthetic FP32/FP16 NMS, END2END, and real `yolo11n.onnx`), Python `pytest python/tests/`, and PyTorch vs. Python ONNX vs. C++ ONNX equivalence suite (`tests/test_equivalence.py`)
 - **docs:** add MkDocs Material site (`mkdocs.yml`, `docs/`, `.github/workflows/deploy-docs.yml`), `changes.md`, and updated `README.md` with verified accuracy and CPU benchmark numbers
+
+### Shared Core Migration & CI
+
+- **refactor:** replace vendored `libs/DetectionData`, `cpp/src/onnx_runtime.cpp`, and `cpp/include/logger.hpp` with the `libs/ComputerVision-core` git submodule (`feat/initial-computervision-core`, wrapping `imessam/Logger` with header-only fallback)
+- **refactor:** re-export `cv_core.onnx_runtime` and `cv_core.detection_data` in Python (`python/modules/onnx_runtime.py`, `python/modules/model.py`, `pyproject.toml`)
+- **refactor:** adopt `Template_cpp_python` CMake layout with no global `include_directories()`, no global `CMAKE_CXX_STANDARD`, and only `ENABLE_TESTS` as a top-level option (removing `cpp/cmake/common.cmake`)
+- **chore:** add root `.clang-tidy` and update `.github/workflows/ci.yml` (`submodules: recursive`, C++ Release build, `ctest`, `clang-tidy --warnings-as-errors='*'`, `pytest`, and `mkdocs build --strict`) plus `.github/workflows/deploy-docs.yml` (`submodules: recursive`)
+

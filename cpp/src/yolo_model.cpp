@@ -1,5 +1,5 @@
 #include "yolo_model.hpp"
-#include "logger.hpp"
+#include "cv_core/logger.hpp"
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -16,7 +16,7 @@ namespace {
 
 auto toLowerAscii(std::string_view text) -> std::string {
   std::string out(text);
-  std::transform(out.begin(), out.end(), out.begin(), [](unsigned char chr) {
+  std::ranges::transform(out, out.begin(), [](unsigned char chr) -> char {
     return static_cast<char>(std::tolower(chr));
   });
   return out;
@@ -257,10 +257,10 @@ void YOLOModel::postprocessEnd2End(
     }
   }
 
-  std::sort(kept.begin(), kept.end(),
-            [](const RawEnd2End &lhs, const RawEnd2End &rhs) {
-              return lhs.score > rhs.score;
-            });
+  std::ranges::sort(kept,
+                    [](const RawEnd2End &lhs, const RawEnd2End &rhs) -> bool {
+                      return lhs.score > rhs.score;
+                    });
 
   const size_t limit =
       std::min(kept.size(), static_cast<size_t>(max_number_boxes));

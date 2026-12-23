@@ -18,13 +18,13 @@ from .utils import (
     scale_box_from_letterbox,
 )
 
-_DETECTIONDATA_DIR = os.path.abspath(
-    os.path.join(os.path.dirname(__file__), "..", "..", "libs", "DetectionData", "python", "modules")
+_CV_CORE_PY_DIR = os.path.abspath(
+    os.path.join(os.path.dirname(__file__), "..", "..", "libs", "ComputerVision-core", "python")
 )
-if _DETECTIONDATA_DIR not in sys.path:
-    sys.path.insert(0, _DETECTIONDATA_DIR)
+if _CV_CORE_PY_DIR not in sys.path:
+    sys.path.insert(0, _CV_CORE_PY_DIR)
 
-from detection import BoundingBox, Detection, Detections, NormalizedBoundingBox  # noqa: E402
+from cv_core.detection_data import BoundingBox, Detection, Detections, NormalizedBoundingBox  # noqa: E402
 
 ImageInput = Union[str, os.PathLike, np.ndarray, Image.Image]
 

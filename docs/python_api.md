@@ -6,7 +6,7 @@ Auto-generated API documentation for all Python modules in the `python/modules/`
 
 ## `modules.model`
 
-High-level interface for Ultralytics YOLO ONNX inference (standard NMS and end-to-end NMS-free heads). Returns shared `Detection` objects from `libs/DetectionData/python/modules/detection.py`.
+High-level interface for Ultralytics YOLO ONNX inference (standard NMS and end-to-end NMS-free heads). Returns shared `Detection` objects from `cv_core.detection_data` (in `libs/ComputerVision-core`).
 
 ::: modules.model.YOLOModel
     options:
@@ -20,9 +20,9 @@ High-level interface for Ultralytics YOLO ONNX inference (standard NMS and end-t
 
 ## `modules.onnx_runtime`
 
-Low-level ONNX Runtime session wrapper supporting `device` (`"gpu"` / `"cpu"`), `provider` (`"auto"` / `"tensorrt"` / `"cuda"` / `"cpu"`), and `trt_cache_path`.
+Re-exports the shared `OnnxRuntimeSession` from `cv_core.onnx_runtime` (`libs/ComputerVision-core`), supporting `device` (`"gpu"` / `"cpu"`), `provider` (`"auto"` / `"tensorrt"` / `"cuda"` / `"cpu"`), and `trt_cache_path`.
 
-::: modules.onnx_runtime.OnnxRuntimeSession
+::: cv_core.onnx_runtime.session.OnnxRuntimeSession
     options:
       show_root_heading: true
       members:
@@ -52,7 +52,7 @@ Low-level ONNX Runtime session wrapper supporting `device` (`"gpu"` / `"cpu"`), 
 
 ---
 
-## Data Structures (`libs/DetectionData`)
+## Data Structures (`libs/ComputerVision-core`)
 
 ### `Detection`
 

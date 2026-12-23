@@ -1,68 +1,48 @@
 cmake_minimum_required(VERSION 3.15...3.31)
 
-project(YOLOLib VERSION 1.0
-                DESCRIPTION "YOLO-ONNX Library"
-                LANGUAGES CXX)
-
-include(${CMAKE_CURRENT_LIST_DIR}/../cmake/common.cmake)
-include(${CMAKE_CURRENT_LIST_DIR}/../../libs/CMakeLists.txt)
+get_filename_component(YOLO_PROJECT_ROOT "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
+include(${YOLO_PROJECT_ROOT}/libs/CMakeLists.txt)
 
 set(YOLOLib_SOURCES
   ${CMAKE_CURRENT_LIST_DIR}/utils.cpp
-  ${CMAKE_CURRENT_LIST_DIR}/onnx_runtime.cpp
   ${CMAKE_CURRENT_LIST_DIR}/yolo_model.cpp
 )
 
 if(NOT TARGET yolo_onnx)
-
   add_library(yolo_onnx STATIC ${YOLOLib_SOURCES})
 
   target_compile_features(yolo_onnx PUBLIC cxx_std_20)
 
   target_compile_definitions(yolo_onnx PUBLIC
-    "SOURCE_ROOT_YOLO=${CMAKE_CURRENT_LIST_DIR}/../../"
+    "SOURCE_ROOT_YOLO=${YOLO_PROJECT_ROOT}/"
   )
 
   target_include_directories(yolo_onnx PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_LIST_DIR}/../include>
-    $<BUILD_INTERFACE:${libs_include_yolo_onnx}>
-    $<BUILD_INTERFACE:${ONNXRUNTIME_INCLUDE_DIR}>
     $<INSTALL_INTERFACE:include>
   )
 
-  set(DEPS
-    ${OpenCV_LIBS}
-    ${ONNXRUNTIME_LIBRARY}
-    Threads::Threads
-  )
+  target_link_libraries(yolo_onnx PUBLIC ${libs_targets_yolo_onnx})
 
-  if(HAS_EXTERNAL_LOGGER_FOUND AND TARGET Logger::logger)
-    target_compile_definitions(yolo_onnx PUBLIC HAS_EXTERNAL_LOGGER=1)
-    list(APPEND DEPS Logger::logger)
-  endif()
-
-  target_link_libraries(yolo_onnx PUBLIC ${DEPS})
-
-  if(YOLO_CLANG_TIDY_CMD)
-    set_target_properties(yolo_onnx PROPERTIES
-      CXX_CLANG_TIDY "${YOLO_CLANG_TIDY_CMD}"
+  if(YOLO_IS_STANDALONE)
+    set(_yolo_install_targets
+      yolo_onnx
+      cv_core_detection_data
+      cv_core_logger
+      cv_core_onnx_runtime
+    )
+    if(TARGET cv_core_external_logger)
+      list(APPEND _yolo_install_targets cv_core_external_logger)
+    endif()
+    install(TARGETS ${_yolo_install_targets}
+      EXPORT yolo_onnxTargets
+      ARCHIVE DESTINATION lib
+      LIBRARY DESTINATION lib
+      RUNTIME DESTINATION bin
+      INCLUDES DESTINATION include
+    )
+    install(DIRECTORY ${CMAKE_CURRENT_LIST_DIR}/../include/
+      DESTINATION include
     )
   endif()
-
-  install(TARGETS yolo_onnx
-    EXPORT yolo_onnxTargets
-    ARCHIVE DESTINATION lib
-    LIBRARY DESTINATION lib
-    RUNTIME DESTINATION bin
-    INCLUDES DESTINATION include
-  )
-
-  install(DIRECTORY ${CMAKE_CURRENT_LIST_DIR}/../include/
-    DESTINATION include
-  )
-
-  install(DIRECTORY ${libs_include_yolo_onnx}/
-    DESTINATION include
-  )
-
 endif()
