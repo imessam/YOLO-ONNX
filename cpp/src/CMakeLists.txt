@@ -27,12 +27,11 @@ if(NOT TARGET yolo_onnx)
   if(YOLO_IS_STANDALONE)
     set(_yolo_install_targets
       yolo_onnx
-      cv_core_detection_data
-      cv_core_logger
-      cv_core_onnx_runtime
+      detection_data
+      onnx_runtime_wrapper
     )
-    if(TARGET cv_core_external_logger)
-      list(APPEND _yolo_install_targets cv_core_external_logger)
+    if(TARGET external_logger)
+      list(APPEND _yolo_install_targets external_logger)
     endif()
     install(TARGETS ${_yolo_install_targets}
       EXPORT yolo_onnxTargets

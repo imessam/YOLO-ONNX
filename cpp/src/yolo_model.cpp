@@ -1,5 +1,5 @@
 #include "yolo_model.hpp"
-#include "cv_core/logger.hpp"
+#include <logger.h>
 #include <algorithm>
 #include <array>
 #include <cctype>

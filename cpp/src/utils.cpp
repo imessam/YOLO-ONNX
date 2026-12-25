@@ -1,6 +1,6 @@
 #include "utils.hpp"
 #include "detection_cv.hpp"
-#include "cv_core/logger.hpp"
+#include <logger.h>
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
