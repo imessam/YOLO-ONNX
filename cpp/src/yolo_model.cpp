@@ -402,7 +402,7 @@ void YOLOModel::postProcess(const std::vector<cv::Mat> &outputs,
 void YOLOModel::predict(const cv::Mat &image,
                         std::vector<detectiondata::Detection> &detections,
                         Timings &timings, float confidence_threshold,
-                        float iou_threshold, int max_number_boxes) {
+                        float iou_threshold, int max_number_boxes) const {
   auto start_total = std::chrono::high_resolution_clock::now();
 
   if (image.empty()) {

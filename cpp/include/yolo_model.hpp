@@ -61,7 +61,7 @@ public:
                Timings &timings,
                float confidence_threshold = DEFAULT_CONFIDENCE_THRESHOLD,
                float iou_threshold = DEFAULT_IOU_THRESHOLD,
-               int max_number_boxes = DEFAULT_MAX_NUMBER_BOXES);
+               int max_number_boxes = DEFAULT_MAX_NUMBER_BOXES) const;
 
   void saveDetections(const cv::Mat &image,
                       const std::vector<detectiondata::Detection> &detections,
