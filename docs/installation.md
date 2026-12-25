@@ -32,7 +32,7 @@ uv sync --extra export --extra test --extra docs
 !!! note
     `pyproject.toml` installs `onnxruntime-gpu` by default for CUDA/TensorRT acceleration. On CPU-only hosts, ONNX Runtime transparently falls back to `CPUExecutionProvider`.
 
-## C++20 Build
+## C++23 Build
 
 ```bash
 cmake -S cpp -B cpp/build \

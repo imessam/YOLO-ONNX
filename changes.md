@@ -11,6 +11,7 @@
 - **feat:** add unified `cpp/include/logger.hpp` adapter supporting external `imessam/Logger` (`find_package(Logger QUIET)` or `-DFETCH_EXTERNAL_LOGGER=ON`) with automatic thread-safe header-only fallback
 - **feat:** add `Provider` enum (`AUTO`, `TensorRT`, `CUDA`, `CPU`) with `providerFromString()` / `providerToString()` and configurable TensorRT FP16 engine caching (`trt_cache_path`) in both C++ and Python
 - **feat:** add full Python inference package (`python/modules/{model,onnx_runtime,utils}.py`) and CLI (`python/inference.py`)
+- **refactor:** upgrade to C++23 (`cxx_std_23`), restore `cpp/cmake/common.cmake`, introduce `enum class YoloError` and `YoloUtils`, switch `YOLOModel` to `create()` / `std::expected` (zero exceptions, zero mutable out-parameters, zero anonymous namespaces), and bump `DetectionData` and `OnnxRuntime` submodules
 
 ### Inference & Model Support
 

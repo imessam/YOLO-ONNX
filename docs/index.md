@@ -1,6 +1,6 @@
 # YOLO-ONNX
 
-High-performance **C++20** and **Python** ONNX Runtime inference library for Ultralytics YOLO models, sharing the same modular repository architecture, [`libs/DetectionData`](https://github.com/imessam/YOLO-ONNX) structures, `OnnxRuntimeSession`, and optional `imessam/Logger` integration as `RF-DETR-ONNX`.
+High-performance **C++23** and **Python** ONNX Runtime inference library for Ultralytics YOLO models, sharing the same modular repository architecture, [`libs/DetectionData`](https://github.com/imessam/YOLO-ONNX) structures, `OnnxRuntimeSession`, and optional `imessam/Logger` integration as `RF-DETR-ONNX`.
 
 | Original Image | YOLO11n ONNX Output |
 | :---: | :---: |

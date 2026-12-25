@@ -1,6 +1,6 @@
 # C++ API Reference
 
-The C++20 library lives in `cpp/` and exposes the `yolo` namespace. Detection structures come from the shared header-only `libs/DetectionData` library (`detectiondata` namespace), which is OpenCV-free by default with an optional `detection_cv.hpp` bridge.
+The C++23 library lives in `cpp/` and exposes the `yolo` namespace. Detection structures come from the shared header-only `libs/DetectionData` library (`detectiondata` namespace), which is OpenCV-free by default with an optional `detection_cv.hpp` bridge.
 
 ---
 
@@ -47,19 +47,23 @@ struct Detection {
 
 ## Namespace: `yolo`
 
-### `Provider` & `YoloOutputFormat`
+### `Provider`, `YoloError`, `YoloOutputFormat`, & `YoloUtils`
 
 ```cpp
 enum class Provider : std::uint8_t { AUTO, TensorRT, CUDA, CPU };
 enum class YoloOutputFormat : std::uint8_t { AUTO, NMS, END2END };
 
-[[nodiscard]] auto providerFromString(std::string_view provider) -> Provider;
-[[nodiscard]] auto providerToString(Provider provider) -> std::string_view;
-[[nodiscard]] auto outputFormatFromString(std::string_view fmt) -> YoloOutputFormat;
-[[nodiscard]] auto outputFormatToString(YoloOutputFormat fmt) -> std::string_view;
+[[nodiscard]] auto OnnxUtils::providerFromString(std::string_view provider)
+    -> std::expected<Provider, OnnxError>;
+[[nodiscard]] auto OnnxUtils::providerToString(Provider provider) noexcept
+    -> std::string_view;
+[[nodiscard]] auto YoloUtils::outputFormatFromString(std::string_view fmt)
+    -> std::expected<YoloOutputFormat, YoloError>;
+[[nodiscard]] auto YoloUtils::outputFormatToString(YoloOutputFormat fmt) noexcept
+    -> std::string_view;
 ```
 
-### `Timings`
+### `Timings` & `PredictionResult`
 
 ```cpp
 struct Timings {
@@ -68,6 +72,11 @@ struct Timings {
   float postprocess = 0.0F;
   float total = 0.0F;
 };
+
+struct PredictionResult {
+  std::vector<detectiondata::Detection> detections;
+  Timings timings;
+};
 ```
 
 ### Class: `YOLOModel`
@@ -75,28 +84,34 @@ struct Timings {
 **Header:** `cpp/include/yolo_model.hpp`
 
 ```cpp
-explicit YOLOModel(std::string_view model_path,
-                   std::string_view device = "gpu",
-                   Provider provider = Provider::AUTO,
-                   std::string_view trt_cache_path = "",
-                   std::string_view labels_path = "",
-                   YoloOutputFormat output_format = YoloOutputFormat::AUTO);
+[[nodiscard]] static auto
+create(std::string_view model_path, std::string_view device = "gpu",
+       Provider provider = Provider::AUTO,
+       std::string_view trt_cache_path = "",
+       std::string_view labels_path = "",
+       YoloOutputFormat output_format = YoloOutputFormat::AUTO)
+    -> std::expected<std::unique_ptr<YOLOModel>, YoloError>;
 
-void predict(const cv::Mat &image,
-             std::vector<detectiondata::Detection> &detections,
-             Timings &timings,
-             float confidence_threshold = DEFAULT_CONFIDENCE_THRESHOLD, // 0.25F
-             float iou_threshold = DEFAULT_IOU_THRESHOLD,               // 0.45F
-             int max_number_boxes = DEFAULT_MAX_NUMBER_BOXES);          // 300
+[[nodiscard]] auto warmup() -> std::expected<void, YoloError>;
 
-void saveDetections(const cv::Mat &image,
-                    const std::vector<detectiondata::Detection> &detections,
-                    const std::string &save_path) const;
+[[nodiscard]] auto predict(
+    const cv::Mat &image,
+    float confidence_threshold = DEFAULT_CONFIDENCE_THRESHOLD, // 0.25F
+    float iou_threshold = DEFAULT_IOU_THRESHOLD,               // 0.45F
+    int max_number_boxes = DEFAULT_MAX_NUMBER_BOXES) const     // 300
+    -> std::expected<PredictionResult, YoloError>;
 
-static void saveDetections(const cv::Mat &image,
-                           const std::vector<detectiondata::Detection> &detections,
-                           const std::string &save_path,
-                           const std::vector<std::string> &class_names);
+[[nodiscard]] auto saveDetections(
+    const cv::Mat &image,
+    const std::vector<detectiondata::Detection> &detections,
+    std::string_view save_path) const -> std::expected<void, YoloError>;
+
+[[nodiscard]] static auto saveDetections(
+    const cv::Mat &image,
+    const std::vector<detectiondata::Detection> &detections,
+    std::string_view save_path,
+    const std::vector<std::string> &class_names)
+    -> std::expected<void, YoloError>;
 
 [[nodiscard]] auto getActiveProvider() const -> std::string;
 [[nodiscard]] auto getClassNames() const -> const std::vector<std::string> &;

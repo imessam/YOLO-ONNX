@@ -4,32 +4,15 @@
 #include "onnx_runtime.hpp"
 #include "utils.hpp"
 #include <cstdint>
+#include <expected>
 #include <memory>
 #include <opencv2/opencv.hpp>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
 
 namespace yolo {
-
-constexpr float DEFAULT_CONFIDENCE_THRESHOLD = 0.25F;
-constexpr float DEFAULT_IOU_THRESHOLD = 0.45F;
-constexpr int DEFAULT_MAX_NUMBER_BOXES = 300;
-constexpr int DEFAULT_INPUT_SIZE = 640;
-
-/**
- * @brief Supported YOLO ONNX output head layouts.
- *
- * - AUTO: detect automatically from output tensor shape.
- * - NMS: [1, 4+C, N] (channels-first YOLOv8/11/12) or [1, N, 4+C].
- * - END2END: [1, N, 6] NMS-free [x1, y1, x2, y2, score, class_id] (YOLOv10/26).
- */
-enum class YoloOutputFormat : std::uint8_t { AUTO, NMS, END2END };
-
-[[nodiscard]] auto outputFormatFromString(std::string_view fmt)
-    -> YoloOutputFormat;
-[[nodiscard]] auto outputFormatToString(YoloOutputFormat fmt)
-    -> std::string_view;
 
 struct Timings {
   float preprocess = 0.0F;
@@ -39,65 +22,126 @@ struct Timings {
 };
 
 /**
+ * @brief Value returned by YOLOModel::predict().
+ */
+struct PredictionResult {
+  std::vector<detectiondata::Detection> detections;
+  Timings timings;
+};
+
+/**
  * @brief High-level class for YOLO ONNX model inference.
+ *
+ * Uses C++23 std::expected with YoloError for all fallible operations, zero
+ * exceptions in the public API, and zero mutable output parameters.
  */
 class YOLOModel {
+private:
+  struct PrivateTag {};
+
+  struct PreprocessResult {
+    cv::Mat tensor;
+    LetterboxInfo info;
+  };
+
+  struct BestPred {
+    float center_x{0.0F};
+    float center_y{0.0F};
+    float box_w{0.0F};
+    float box_h{0.0F};
+    float best_score{0.0F};
+    int best_cls{-1};
+  };
+
 public:
-  explicit YOLOModel(std::string_view model_path,
-                     std::string_view device = "gpu",
-                     Provider provider = Provider::AUTO,
-                     std::string_view trt_cache_path = "",
-                     std::string_view labels_path = "",
-                     YoloOutputFormat output_format = YoloOutputFormat::AUTO);
+  static constexpr float DEFAULT_CONFIDENCE_THRESHOLD = 0.25F;
+  static constexpr float DEFAULT_IOU_THRESHOLD = 0.45F;
+  static constexpr int DEFAULT_MAX_NUMBER_BOXES = 300;
+  static constexpr int DEFAULT_INPUT_SIZE = 640;
 
-  void warmup();
+  explicit YOLOModel(PrivateTag /*tag*/, YoloOutputFormat output_format);
 
-  /**
-   * @brief Run model inference and populate detectiondata::Detection results.
-   * @note Thread-safe for concurrent calls on the same instance.
-   */
-  void predict(const cv::Mat &image,
-               std::vector<detectiondata::Detection> &detections,
-               Timings &timings,
-               float confidence_threshold = DEFAULT_CONFIDENCE_THRESHOLD,
-               float iou_threshold = DEFAULT_IOU_THRESHOLD,
-               int max_number_boxes = DEFAULT_MAX_NUMBER_BOXES) const;
+  [[nodiscard]] static auto
+  create(std::string_view model_path, std::string_view device = "gpu",
+         Provider provider = Provider::AUTO,
+         std::string_view trt_cache_path = "",
+         std::string_view labels_path = "",
+         YoloOutputFormat output_format = YoloOutputFormat::AUTO)
+      -> std::expected<std::unique_ptr<YOLOModel>, YoloError>;
 
-  void saveDetections(const cv::Mat &image,
-                      const std::vector<detectiondata::Detection> &detections,
-                      const std::string &save_path) const;
+  [[nodiscard]] auto warmup() -> std::expected<void, YoloError>;
 
-  static void
-  saveDetections(const cv::Mat &image,
-                 const std::vector<detectiondata::Detection> &detections,
-                 const std::string &save_path,
-                 const std::vector<std::string> &class_names);
+  [[nodiscard]] auto predict(
+      const cv::Mat &image,
+      float confidence_threshold = DEFAULT_CONFIDENCE_THRESHOLD,
+      float iou_threshold = DEFAULT_IOU_THRESHOLD,
+      int max_number_boxes = DEFAULT_MAX_NUMBER_BOXES) const
+      -> std::expected<PredictionResult, YoloError>;
+
+  [[nodiscard]] auto saveDetections(
+      const cv::Mat &image,
+      const std::vector<detectiondata::Detection> &detections,
+      std::string_view save_path) const -> std::expected<void, YoloError>;
+
+  [[nodiscard]] static auto saveDetections(
+      const cv::Mat &image,
+      const std::vector<detectiondata::Detection> &detections,
+      std::string_view save_path,
+      const std::vector<std::string> &class_names)
+      -> std::expected<void, YoloError>;
 
   [[nodiscard]] auto getActiveProvider() const -> std::string;
   [[nodiscard]] auto getClassNames() const -> const std::vector<std::string> &;
 
 private:
-  void preprocess(const cv::Mat &image, cv::Mat &output,
-                  LetterboxInfo &info) const;
+  [[nodiscard]] auto init(std::string_view model_path, std::string_view device,
+                          Provider provider, std::string_view trt_cache_path,
+                          std::string_view labels_path)
+      -> std::expected<void, YoloError>;
 
-  void postProcess(const std::vector<cv::Mat> &outputs,
-                   const LetterboxInfo &info, int origin_height,
-                   int origin_width,
-                   std::vector<detectiondata::Detection> &detections,
-                   float confidence_threshold, float iou_threshold,
-                   int max_number_boxes) const;
+  [[nodiscard]] auto preprocess(const cv::Mat &image) const
+      -> std::expected<PreprocessResult, YoloError>;
 
-  static void
-  postprocessEnd2End(const cv::Mat &raw, const LetterboxInfo &info,
-                     int origin_height, int origin_width,
-                     std::vector<detectiondata::Detection> &detections,
-                     float confidence_threshold, int max_number_boxes);
+  [[nodiscard]] auto postProcess(const std::vector<cv::Mat> &outputs,
+                                 const LetterboxInfo &info, int origin_height,
+                                 int origin_width, float confidence_threshold,
+                                 float iou_threshold,
+                                 int max_number_boxes) const
+      -> std::expected<std::vector<detectiondata::Detection>, YoloError>;
 
-  static void postprocessNms(const cv::Mat &raw, const LetterboxInfo &info,
-                             int origin_height, int origin_width,
-                             std::vector<detectiondata::Detection> &detections,
-                             float confidence_threshold, float iou_threshold,
-                             int max_number_boxes);
+  [[nodiscard]] static auto postprocessEnd2End(const cv::Mat &raw,
+                                               const LetterboxInfo &info,
+                                               int origin_height,
+                                               int origin_width,
+                                               float confidence_threshold,
+                                               int max_number_boxes)
+      -> std::expected<std::vector<detectiondata::Detection>, YoloError>;
+
+  [[nodiscard]] static auto postprocessNms(const cv::Mat &raw,
+                                           const LetterboxInfo &info,
+                                           int origin_height, int origin_width,
+                                           float confidence_threshold,
+                                           float iou_threshold,
+                                           int max_number_boxes)
+      -> std::vector<detectiondata::Detection>;
+
+  [[nodiscard]] static auto makeDetectionFromRect(const cv::Rect2f &box_f,
+                                                  float score, int class_id,
+                                                  int orig_width,
+                                                  int orig_height)
+      -> detectiondata::Detection;
+
+  [[nodiscard]] static auto extractBestChannelsFirst(std::span<const float> base,
+                                                     int pred_idx,
+                                                     int num_preds,
+                                                     int num_classes,
+                                                     int coord_count)
+      -> BestPred;
+
+  [[nodiscard]] static auto extractBestChannelsLast(std::span<const float> row,
+                                                    int num_classes,
+                                                    int coord_count)
+      -> BestPred;
 
   std::string my_name_ = "YOLOModel";
   std::unique_ptr<OnnxRuntimeSession> ort_session_;

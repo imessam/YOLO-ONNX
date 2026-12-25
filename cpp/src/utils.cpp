@@ -1,172 +1,122 @@
 #include "utils.hpp"
 #include "detection_cv.hpp"
 #include <logger.h>
+
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdint>
+#include <exception>
+#include <filesystem>
 #include <fstream>
 #include <iomanip>
 #include <sstream>
+#include <utility>
 
 namespace yolo {
 
-namespace {
-
-class UtilsDetail {
-public:
-  static auto classColor(int class_id) -> cv::Scalar {
-    const auto hash = static_cast<uint32_t>(class_id) * KNUTH_HASH_PRIME;
-    return {static_cast<double>(hash & BYTE_MASK),
-            static_cast<double>((hash >> GREEN_SHIFT) & BYTE_MASK),
-            static_cast<double>((hash >> RED_SHIFT) & BYTE_MASK)};
-  }
-
-  static void letterBox(const cv::Mat &image, cv::Mat &out_image,
-                        const cv::Size &target_size, LetterboxInfo &info,
-                        const cv::Scalar &pad_color) {
-    const auto orig_w = static_cast<float>(image.cols);
-    const auto orig_h = static_cast<float>(image.rows);
-    const auto target_w = static_cast<float>(target_size.width);
-    const auto target_h = static_cast<float>(target_size.height);
-
-    const float ratio = std::min(target_h / orig_h, target_w / orig_w);
-    const int new_unpad_w = static_cast<int>(std::round(orig_w * ratio));
-    const int new_unpad_h = static_cast<int>(std::round(orig_h * ratio));
-
-    const float pad_w = (target_w - static_cast<float>(new_unpad_w)) * HALF;
-    const float pad_h = (target_h - static_cast<float>(new_unpad_h)) * HALF;
-
-    cv::Mat resized;
-    if (image.cols != new_unpad_w || image.rows != new_unpad_h) {
-      cv::resize(image, resized, cv::Size(new_unpad_w, new_unpad_h), 0, 0,
-                 cv::INTER_LINEAR);
-    } else {
-      resized = image;
-    }
-
-    const int top = static_cast<int>(std::round(pad_h - LETTERBOX_ROUND_MARGIN));
-    int bottom = static_cast<int>(std::round(pad_h + LETTERBOX_ROUND_MARGIN));
-    const int left = static_cast<int>(std::round(pad_w - LETTERBOX_ROUND_MARGIN));
-    int right = static_cast<int>(std::round(pad_w + LETTERBOX_ROUND_MARGIN));
-
-    // Ensure exact target_size output even on odd rounding edge cases
-    bottom += target_size.height - (new_unpad_h + top + bottom);
-    right += target_size.width - (new_unpad_w + left + right);
-
-    cv::copyMakeBorder(resized, out_image, top, bottom, left, right,
-                       cv::BORDER_CONSTANT, pad_color);
-
-    info.ratio = ratio;
-    info.pad_x = (target_w - (orig_w * ratio)) * HALF;
-    info.pad_y = (target_h - (orig_h * ratio)) * HALF;
-    info.input_width = target_size.width;
-    info.input_height = target_size.height;
-  }
-
-  static void drawDetections(
-      const cv::Mat &image,
-      const std::vector<detectiondata::Detection> &detections, cv::Mat &output,
-      const std::vector<std::string> &class_names, double fps) {
-    output = image.clone();
-
-    cv::Mat overlay;
-    bool has_masks = false;
-    for (const auto &det : detections) {
-      if (!det.mask.empty()) {
-        cv::Mat mask_view = detectiondata::maskToCvMatView(det.mask);
-        if (mask_view.size() == output.size()) {
-          if (!has_masks) {
-            overlay = output.clone();
-            has_masks = true;
-          }
-          overlay.setTo(classColor(det.class_id), mask_view);
-        }
-      }
-    }
-    if (has_masks) {
-      cv::addWeighted(overlay, MASK_BLEND_ALPHA, output, 1.0 - MASK_BLEND_ALPHA,
-                      0.0, output);
-    }
-
-    for (const auto &det : detections) {
-      const auto &box = det.box;
-      const cv::Scalar color = classColor(det.class_id);
-
-      cv::rectangle(output,
-                    cv::Rect(box.x_left, box.y_top, box.width, box.height),
-                    color, BOX_THICKNESS);
-
-      std::string label;
-      if (det.class_id >= 0 &&
-          static_cast<size_t>(det.class_id) < class_names.size()) {
-        label = class_names[static_cast<size_t>(det.class_id)];
-      } else {
-        label = "class_" + std::to_string(det.class_id);
-      }
-
-      std::ostringstream stream;
-      stream << label << " " << std::fixed << std::setprecision(2) << det.conf;
-      const std::string text = stream.str();
-
-      int baseline = 0;
-      const cv::Size text_size = cv::getTextSize(
-          text, cv::FONT_HERSHEY_SIMPLEX, LABEL_FONT_SCALE, 1, &baseline);
-      const int label_top =
-          std::max(0, box.y_top - text_size.height - LABEL_PAD_PX);
-
-      cv::rectangle(output, cv::Point(box.x_left, label_top),
-                    cv::Point(box.x_left + text_size.width + LABEL_PAD_PX,
-                              label_top + text_size.height + LABEL_PAD_PX),
-                    color, -1);
-      cv::putText(output, text,
-                  cv::Point(box.x_left + LABEL_TEXT_OFFSET_X,
-                            label_top + text_size.height + LABEL_TEXT_OFFSET_Y),
-                  cv::FONT_HERSHEY_SIMPLEX, LABEL_FONT_SCALE,
-                  cv::Scalar(MAX_CHANNEL_VALUE, MAX_CHANNEL_VALUE,
-                             MAX_CHANNEL_VALUE),
-                  1, cv::LINE_AA);
-    }
-
-    if (fps >= 0.0) {
-      std::ostringstream stream;
-      stream << "FPS: " << std::fixed << std::setprecision(1) << fps;
-      cv::putText(output, stream.str(), cv::Point(FPS_ORG_X, FPS_ORG_Y),
-                  cv::FONT_HERSHEY_SIMPLEX, FPS_FONT_SCALE,
-                  cv::Scalar(0, MAX_CHANNEL_VALUE, 0), FPS_THICKNESS);
-    }
-  }
-
-private:
-  static constexpr float HALF = 0.5F;
-  static constexpr float LETTERBOX_ROUND_MARGIN = 0.1F;
-  static constexpr uint32_t KNUTH_HASH_PRIME = 2654435761U;
-  static constexpr uint32_t BYTE_MASK = 0xFFU;
-  static constexpr uint32_t GREEN_SHIFT = 8U;
-  static constexpr uint32_t RED_SHIFT = 16U;
-  static constexpr double MASK_BLEND_ALPHA = 0.5;
-  static constexpr int BOX_THICKNESS = 2;
-  static constexpr double LABEL_FONT_SCALE = 0.55;
-  static constexpr int LABEL_PAD_PX = 6;
-  static constexpr int LABEL_TEXT_OFFSET_X = 3;
-  static constexpr int LABEL_TEXT_OFFSET_Y = 2;
-  static constexpr int MAX_CHANNEL_VALUE = 255;
-  static constexpr int FPS_ORG_X = 20;
-  static constexpr int FPS_ORG_Y = 40;
-  static constexpr double FPS_FONT_SCALE = 1.2;
-  static constexpr int FPS_THICKNESS = 2;
-};
-
-} // namespace
-
-void letterBox(const cv::Mat &image, cv::Mat &out_image,
-               const cv::Size &target_size, LetterboxInfo &info,
-               const cv::Scalar &pad_color) {
-  UtilsDetail::letterBox(image, out_image, target_size, info, pad_color);
+auto YoloUtils::toLowerAscii(std::string_view input) -> std::string {
+  std::string out(input);
+  std::ranges::transform(out, out.begin(), [](unsigned char chr) -> char {
+    return static_cast<char>(std::tolower(chr));
+  });
+  return out;
 }
 
-auto scaleBoxFromLetterbox(float box_x1, float box_y1, float box_x2,
-                           float box_y2, const LetterboxInfo &info,
-                           int orig_width, int orig_height) -> cv::Rect2f {
+auto YoloUtils::outputFormatFromString(std::string_view fmt)
+    -> std::expected<YoloOutputFormat, YoloError> {
+  const std::string lower = toLowerAscii(fmt);
+  if (lower == "auto" || lower.empty()) {
+    return YoloOutputFormat::AUTO;
+  }
+  if (lower == "nms") {
+    return YoloOutputFormat::NMS;
+  }
+  if (lower == "end2end" || lower == "nms_free" || lower == "nms-free") {
+    return YoloOutputFormat::END2END;
+  }
+  logger::err("YoloUtils")
+      << "Unsupported YOLO output format '" << fmt
+      << "'. Expected 'auto', 'nms', or 'end2end'.";
+  return std::unexpected(YoloError::InvalidOutputFormat);
+}
+
+auto YoloUtils::outputFormatToString(YoloOutputFormat fmt) noexcept
+    -> std::string_view {
+  switch (fmt) {
+  case YoloOutputFormat::AUTO:
+    return "auto";
+  case YoloOutputFormat::NMS:
+    return "nms";
+  case YoloOutputFormat::END2END:
+    return "end2end";
+  }
+  return "auto";
+}
+
+auto YoloUtils::classColor(int class_id) -> cv::Scalar {
+  const auto hash = static_cast<uint32_t>(class_id) * KNUTH_HASH_PRIME;
+  return {static_cast<double>(hash & BYTE_MASK),
+          static_cast<double>((hash >> GREEN_SHIFT) & BYTE_MASK),
+          static_cast<double>((hash >> RED_SHIFT) & BYTE_MASK)};
+}
+
+auto YoloUtils::letterBox(const cv::Mat &image, const cv::Size &target_size,
+                          const cv::Scalar &pad_color)
+    -> std::expected<LetterboxResult, YoloError> {
+  if (image.empty()) {
+    logger::err("YoloUtils") << "letterBox received empty image";
+    return std::unexpected(YoloError::EmptyImage);
+  }
+  if (target_size.width <= 0 || target_size.height <= 0) {
+    logger::err("YoloUtils") << "letterBox received invalid target size";
+    return std::unexpected(YoloError::PreprocessFailed);
+  }
+
+  const auto orig_w = static_cast<float>(image.cols);
+  const auto orig_h = static_cast<float>(image.rows);
+  const auto target_w = static_cast<float>(target_size.width);
+  const auto target_h = static_cast<float>(target_size.height);
+
+  const float ratio = std::min(target_h / orig_h, target_w / orig_w);
+  const int new_unpad_w = static_cast<int>(std::round(orig_w * ratio));
+  const int new_unpad_h = static_cast<int>(std::round(orig_h * ratio));
+
+  const float pad_w = (target_w - static_cast<float>(new_unpad_w)) * HALF;
+  const float pad_h = (target_h - static_cast<float>(new_unpad_h)) * HALF;
+
+  cv::Mat resized;
+  if (image.cols != new_unpad_w || image.rows != new_unpad_h) {
+    cv::resize(image, resized, cv::Size(new_unpad_w, new_unpad_h), 0, 0,
+               cv::INTER_LINEAR);
+  } else {
+    resized = image;
+  }
+
+  const int top = static_cast<int>(std::round(pad_h - LETTERBOX_ROUND_MARGIN));
+  int bottom = static_cast<int>(std::round(pad_h + LETTERBOX_ROUND_MARGIN));
+  const int left = static_cast<int>(std::round(pad_w - LETTERBOX_ROUND_MARGIN));
+  int right = static_cast<int>(std::round(pad_w + LETTERBOX_ROUND_MARGIN));
+
+  bottom += target_size.height - (new_unpad_h + top + bottom);
+  right += target_size.width - (new_unpad_w + left + right);
+
+  LetterboxResult result;
+  cv::copyMakeBorder(resized, result.image, top, bottom, left, right,
+                     cv::BORDER_CONSTANT, pad_color);
+
+  result.info.ratio = ratio;
+  result.info.pad_x = (target_w - (orig_w * ratio)) * HALF;
+  result.info.pad_y = (target_h - (orig_h * ratio)) * HALF;
+  result.info.input_width = target_size.width;
+  result.info.input_height = target_size.height;
+  return result;
+}
+
+auto YoloUtils::scaleBoxFromLetterbox(float box_x1, float box_y1, float box_x2,
+                                      float box_y2, const LetterboxInfo &info,
+                                      int orig_width, int orig_height)
+    -> cv::Rect2f {
   const float inv_ratio = info.ratio > 0.0F ? (1.0F / info.ratio) : 1.0F;
   const auto max_w = static_cast<float>(orig_width);
   const auto max_h = static_cast<float>(orig_height);
@@ -176,18 +126,16 @@ auto scaleBoxFromLetterbox(float box_x1, float box_y1, float box_x2,
   const float sx2 = std::clamp((box_x2 - info.pad_x) * inv_ratio, 0.0F, max_w);
   const float sy2 = std::clamp((box_y2 - info.pad_y) * inv_ratio, 0.0F, max_h);
 
-  const float box_w = std::max(0.0F, sx2 - sx1);
-  const float box_h = std::max(0.0F, sy2 - sy1);
-  return {sx1, sy1, box_w, box_h};
+  return {sx1, sy1, std::max(0.0F, sx2 - sx1), std::max(0.0F, sy2 - sy1)};
 }
 
-void nmsBoxes(const std::vector<cv::Rect2f> &boxes,
-              const std::vector<float> &scores, float score_threshold,
-              float iou_threshold, std::vector<int> &indices) {
-  indices.clear();
+auto YoloUtils::nmsBoxes(std::span<const cv::Rect2f> boxes,
+                         std::span<const float> scores, float score_threshold,
+                         float iou_threshold) -> std::vector<int> {
+  std::vector<int> indices;
   const size_t num_boxes = boxes.size();
   if (num_boxes == 0 || scores.size() != num_boxes) {
-    return;
+    return indices;
   }
 
   std::vector<int> sorted;
@@ -198,7 +146,7 @@ void nmsBoxes(const std::vector<cv::Rect2f> &boxes,
     }
   }
   if (sorted.empty()) {
-    return;
+    return indices;
   }
 
   std::ranges::sort(sorted, [&scores](int lhs, int rhs) -> bool {
@@ -212,7 +160,6 @@ void nmsBoxes(const std::vector<cv::Rect2f> &boxes,
   }
 
   std::vector<uint8_t> suppressed(num_boxes, 0);
-
   for (size_t outer = 0; outer < sorted.size(); ++outer) {
     const int curr = sorted[outer];
     if (suppressed[curr] != 0) {
@@ -253,18 +200,20 @@ void nmsBoxes(const std::vector<cv::Rect2f> &boxes,
       }
     }
   }
+  return indices;
 }
 
-auto loadClassNames(const std::string &path) -> std::vector<std::string> {
+auto YoloUtils::loadClassNames(std::string_view path)
+    -> std::expected<std::vector<std::string>, YoloError> {
   std::vector<std::string> class_names;
   if (path.empty()) {
     return class_names;
   }
 
-  std::ifstream infile(path);
+  std::ifstream infile{std::string(path)};
   if (!infile) {
-    logger::warn("yolo::utils") << "Failed to open class names file: " << path;
-    return class_names;
+    logger::err("YoloUtils") << "Failed to open class names file: " << path;
+    return std::unexpected(YoloError::FileNotFound);
   }
 
   std::string line;
@@ -279,11 +228,112 @@ auto loadClassNames(const std::string &path) -> std::vector<std::string> {
   return class_names;
 }
 
-void drawDetections(const cv::Mat &image,
-                    const std::vector<detectiondata::Detection> &detections,
-                    cv::Mat &output,
-                    const std::vector<std::string> &class_names, double fps) {
-  UtilsDetail::drawDetections(image, detections, output, class_names, fps);
+auto YoloUtils::drawDetections(
+    const cv::Mat &image,
+    const std::vector<detectiondata::Detection> &detections,
+    const std::vector<std::string> &class_names, double fps)
+    -> std::expected<cv::Mat, YoloError> {
+  if (image.empty()) {
+    logger::err("YoloUtils") << "drawDetections received empty image";
+    return std::unexpected(YoloError::EmptyImage);
+  }
+
+  cv::Mat output = image.clone();
+  cv::Mat overlay;
+  bool has_masks = false;
+  for (const auto &det : detections) {
+    if (det.mask.empty()) {
+      continue;
+    }
+    const auto mask_view_res =
+        detectiondata::DetectionCv::maskToCvMatView(det.mask);
+    if (mask_view_res && mask_view_res->size() == output.size()) {
+      if (!has_masks) {
+        overlay = output.clone();
+        has_masks = true;
+      }
+      overlay.setTo(classColor(det.class_id), *mask_view_res);
+    }
+  }
+  if (has_masks) {
+    cv::addWeighted(overlay, MASK_BLEND_ALPHA, output, 1.0 - MASK_BLEND_ALPHA,
+                    0.0, output);
+  }
+
+  for (const auto &det : detections) {
+    const auto &box = det.box;
+    const cv::Scalar color = classColor(det.class_id);
+
+    cv::rectangle(output, cv::Rect(box.x_left, box.y_top, box.width, box.height),
+                  color, BOX_THICKNESS);
+
+    std::string label;
+    if (det.class_id >= 0 &&
+        static_cast<size_t>(det.class_id) < class_names.size()) {
+      label = class_names[static_cast<size_t>(det.class_id)];
+    } else {
+      label = "class_" + std::to_string(det.class_id);
+    }
+
+    std::ostringstream stream;
+    stream << label << " " << std::fixed << std::setprecision(2) << det.conf;
+    const std::string text = stream.str();
+
+    int baseline = 0;
+    const cv::Size text_size = cv::getTextSize(
+        text, cv::FONT_HERSHEY_SIMPLEX, LABEL_FONT_SCALE, 1, &baseline);
+    const int label_top =
+        std::max(0, box.y_top - text_size.height - LABEL_PAD_PX);
+
+    cv::rectangle(output, cv::Point(box.x_left, label_top),
+                  cv::Point(box.x_left + text_size.width + LABEL_PAD_PX,
+                            label_top + text_size.height + LABEL_PAD_PX),
+                  color, -1);
+    cv::putText(output, text,
+                cv::Point(box.x_left + LABEL_TEXT_OFFSET_X,
+                          label_top + text_size.height + LABEL_TEXT_OFFSET_Y),
+                cv::FONT_HERSHEY_SIMPLEX, LABEL_FONT_SCALE,
+                cv::Scalar(MAX_CHANNEL_VALUE, MAX_CHANNEL_VALUE,
+                           MAX_CHANNEL_VALUE),
+                1, cv::LINE_AA);
+  }
+
+  if (fps >= 0.0) {
+    std::ostringstream stream;
+    stream << "FPS: " << std::fixed << std::setprecision(1) << fps;
+    cv::putText(output, stream.str(), cv::Point(FPS_ORG_X, FPS_ORG_Y),
+                cv::FONT_HERSHEY_SIMPLEX, FPS_FONT_SCALE,
+                cv::Scalar(0, MAX_CHANNEL_VALUE, 0), FPS_THICKNESS);
+  }
+  return output;
+}
+
+auto YoloUtils::saveDetections(
+    const cv::Mat &image,
+    const std::vector<detectiondata::Detection> &detections,
+    std::string_view save_path, const std::vector<std::string> &class_names)
+    -> std::expected<void, YoloError> {
+  const auto drawn = drawDetections(image, detections, class_names, -1.0);
+  if (!drawn) {
+    return std::unexpected(drawn.error());
+  }
+
+  try {
+    const std::filesystem::path out_path(save_path);
+    if (out_path.has_parent_path() && !out_path.parent_path().empty()) {
+      std::filesystem::create_directories(out_path.parent_path());
+    }
+    if (!cv::imwrite(std::string(save_path), *drawn)) {
+      logger::err("YoloUtils")
+          << "Failed to save annotated image to: " << save_path;
+      return std::unexpected(YoloError::SaveFailed);
+    }
+    return {};
+  } catch (const std::exception &exc) {
+    logger::err("YoloUtils") << "Error saving annotated image to '" << save_path
+                             << "': " << exc.what();
+    return std::unexpected(YoloError::SaveFailed);
+  }
 }
 
 } // namespace yolo

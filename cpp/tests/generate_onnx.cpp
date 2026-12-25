@@ -10,36 +10,41 @@
 
 namespace fs = std::filesystem;
 
-void saveDetectionsJson(const std::string &output_path,
-                        const std::string &asset_name,
-                        const std::vector<detectiondata::Detection> &detections,
-                        float latency_ms) {
-  std::ofstream ofs(output_path);
-  ofs << "{\n"
-      << "  \"asset\": \"" << asset_name << "\",\n"
-      << "  \"implementation\": \"C++ ONNX\",\n"
-      << "  \"latency_ms\": " << latency_ms << ",\n"
-      << "  \"detections\": [\n";
+class YoloJsonExporter {
+public:
+  static void
+  saveDetectionsJson(const std::string &output_path,
+                     const std::string &asset_name,
+                     const std::vector<detectiondata::Detection> &detections,
+                     float latency_ms) {
+    std::ofstream ofs(output_path);
+    ofs << "{\n"
+        << "  \"asset\": \"" << asset_name << "\",\n"
+        << "  \"implementation\": \"C++ ONNX\",\n"
+        << "  \"latency_ms\": " << latency_ms << ",\n"
+        << "  \"detections\": [\n";
 
-  for (size_t i = 0; i < detections.size(); ++i) {
-    const auto &det = detections[i];
-    ofs << "    {\n"
-        << "      \"bbox\": [" << det.normalized_box.x_left << ", "
-        << det.normalized_box.y_top << ", " << det.normalized_box.width << ", "
-        << det.normalized_box.height << "],\n"
-        << "      \"class_id\": " << det.class_id << ",\n"
-        << "      \"score\": " << det.conf << "\n"
-        << "    }" << (i == detections.size() - 1 ? "" : ",") << "\n";
+    for (size_t idx = 0; idx < detections.size(); ++idx) {
+      const auto &det = detections[idx];
+      ofs << "    {\n"
+          << "      \"bbox\": [" << det.normalized_box.x_left << ", "
+          << det.normalized_box.y_top << ", " << det.normalized_box.width
+          << ", " << det.normalized_box.height << "],\n"
+          << "      \"class_id\": " << det.class_id << ",\n"
+          << "      \"score\": " << det.conf << "\n"
+          << "    }" << (idx == detections.size() - 1 ? "" : ",") << "\n";
+    }
+
+    ofs << "  ]\n"
+        << "}\n";
   }
-
-  ofs << "  ]\n"
-      << "}\n";
-}
+};
 
 int main(int argc, char **argv) {
   if (argc < 5) {
-    std::cerr << "Usage: " << argv[0]
-              << " <model_path> <input_dir> <device> <output_dir> [conf] [iou]\n";
+    std::cerr
+        << "Usage: " << argv[0]
+        << " <model_path> <input_dir> <device> <output_dir> [conf] [iou]\n";
     return 1;
   }
 
@@ -47,13 +52,19 @@ int main(int argc, char **argv) {
   const std::string input_dir = argv[2];
   const std::string device = argv[3];
   const std::string output_dir = argv[4];
-  const float conf =
-      (argc > 5) ? std::stof(argv[5]) : yolo::DEFAULT_CONFIDENCE_THRESHOLD;
-  const float iou =
-      (argc > 6) ? std::stof(argv[6]) : yolo::DEFAULT_IOU_THRESHOLD;
+  const float conf = (argc > 5) ? std::stof(argv[5])
+                                : yolo::YOLOModel::DEFAULT_CONFIDENCE_THRESHOLD;
+  const float iou = (argc > 6) ? std::stof(argv[6])
+                               : yolo::YOLOModel::DEFAULT_IOU_THRESHOLD;
 
   std::cout << "Initializing C++ YOLO ONNX Model on " << device << "...\n";
-  yolo::YOLOModel model(model_path, device);
+  auto model_res = yolo::YOLOModel::create(model_path, device);
+  if (!model_res) {
+    std::cerr << "Error: " << yolo::YoloUtils::errorToString(model_res.error())
+              << '\n';
+    return 1;
+  }
+  const auto &model = *(*model_res);
 
   if (!fs::exists(output_dir)) {
     fs::create_directories(output_dir);
@@ -64,25 +75,28 @@ int main(int argc, char **argv) {
     std::transform(ext.begin(), ext.end(), ext.begin(), ::tolower);
     if (ext == ".jpg" || ext == ".jpeg" || ext == ".png") {
       const std::string asset_name = entry.path().filename().string();
-      cv::Mat img = cv::imread(entry.path().string());
+      const cv::Mat img = cv::imread(entry.path().string());
       if (img.empty()) {
         continue;
       }
 
-      std::vector<detectiondata::Detection> detections;
-      yolo::Timings timings;
-
-      auto start = std::chrono::high_resolution_clock::now();
-      model.predict(img, detections, timings, conf, iou);
-      auto end = std::chrono::high_resolution_clock::now();
+      const auto start = std::chrono::high_resolution_clock::now();
+      const auto pred_res = model.predict(img, conf, iou);
+      const auto end = std::chrono::high_resolution_clock::now();
+      if (!pred_res) {
+        std::cerr << "Error: "
+                  << yolo::YoloUtils::errorToString(pred_res.error()) << '\n';
+        return 1;
+      }
       const float latency =
           std::chrono::duration<float, std::milli>(end - start).count();
 
       const std::string base_name = entry.path().stem().string();
       const std::string json_path = output_dir + "/" + base_name + ".json";
 
-      saveDetectionsJson(json_path, asset_name, detections, latency);
-      std::cout << "  - " << asset_name << ": " << detections.size()
+      YoloJsonExporter::saveDetectionsJson(json_path, asset_name,
+                                           pred_res->detections, latency);
+      std::cout << "  - " << asset_name << ": " << pred_res->detections.size()
                 << " detections (" << latency << " ms)\n";
     }
   }

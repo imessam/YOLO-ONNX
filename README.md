@@ -1,11 +1,11 @@
 # YOLO-ONNX
 
-[![C++20](https://img.shields.io/badge/C%2B%2B-20-blue.svg)](https://en.cppreference.com/w/cpp/20)
+[![C++23](https://img.shields.io/badge/C%2B%2B-23-blue.svg)](https://en.cppreference.com/w/cpp/23)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/)
 [![ONNX Runtime](https://img.shields.io/badge/ONNX%20Runtime-1.17%2B-005CED.svg)](https://onnxruntime.ai/)
 [![License](https://img.shields.io/badge/license-Apache--2.0-green.svg)](LICENSE)
 
-High-performance **C++20** and **Python** ONNX Runtime inference library for Ultralytics YOLO models, sharing the same modular architecture, `libs/DetectionData` structures, hardened `OnnxRuntimeSession`, and optional `imessam/Logger` integration as [`RF-DETR-ONNX`](https://github.com/imessam/RF-DETR-ONNX).
+High-performance **C++23** and **Python** ONNX Runtime inference library for Ultralytics YOLO models, sharing the same modular architecture, `libs/DetectionData` structures, hardened `OnnxRuntimeSession` (`std::expected<..., YoloError>`), and optional `imessam/Logger` integration as [`RF-DETR-ONNX`](https://github.com/imessam/RF-DETR-ONNX).
 
 | Original Image | YOLO11n ONNX Output |
 | :---: | :---: |
@@ -45,7 +45,7 @@ bash demos/run_demo.sh -d cpu -o /path/to/onnxruntime
 YOLO-ONNX/
 ├── assets/                 # Sample image, coco.names, demo output
 ├── benchmarks/             # run_benchmarks.sh, generate_report.py, assets/, results/
-├── cpp/                    # C++20 library, examples (incl. yolo_demo), benchmarks, GTest suite
+├── cpp/                    # C++23 library, examples (incl. yolo_demo), benchmarks, GTest suite
 ├── demos/                  # run_demo.sh (runs C++ and Python demos)
 ├── docs/                   # MkDocs Material documentation source
 ├── libs/DetectionData/     # Shared OpenCV-free Detection & Mask library (C++ & Python)
@@ -67,7 +67,7 @@ YOLO-ONNX/
 uv sync --extra export --extra test --extra docs
 ```
 
-### C++20 (`cmake`)
+### C++23 (`cmake`)
 
 ```bash
 cmake -S cpp -B cpp/build \
