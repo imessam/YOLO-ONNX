@@ -36,8 +36,10 @@ public:
         << "  --iou FLOAT         IoU threshold for NMS (default: 0.45)\n"
         << "  --max_boxes INT     Maximum number of boxes (default: 300)\n"
         << "  --max_frames INT    Optional max frames to process (0 = all)\n"
-        << "  --format STRING     Output format: auto|nms|end2end (default: auto)\n"
-        << "  --device STRING     Device to use: 'gpu' or 'cpu' (default: gpu)\n"
+        << "  --format STRING     Output format: auto|nms|end2end (default: "
+           "auto)\n"
+        << "  --device STRING     Device to use: 'gpu' or 'cpu' (default: "
+           "gpu)\n"
         << "  --provider STRING   Provider filter: auto|tensorrt|cuda|cpu "
            "(default: auto)\n"
         << "  --trt-cache PATH    Optional TensorRT engine cache directory\n"
@@ -103,22 +105,24 @@ int main(int argc, char **argv) {
   }
   const YoloVideoCliArgs &args = *args_opt;
 
-  const auto provider_res = yolo::OnnxUtils::providerFromString(args.provider);
+  const auto provider_res =
+      onnx_rt::OnnxUtils::providerFromString(args.provider);
   if (!provider_res) {
     std::cerr << "Error: "
-              << yolo::OnnxUtils::errorToString(provider_res.error()) << '\n';
+              << onnx_rt::OnnxUtils::errorToString(provider_res.error())
+              << '\n';
     return 1;
   }
   const auto format_res = yolo::YoloUtils::outputFormatFromString(args.format);
   if (!format_res) {
-    std::cerr << "Error: "
-              << yolo::YoloUtils::errorToString(format_res.error()) << '\n';
+    std::cerr << "Error: " << yolo::YoloUtils::errorToString(format_res.error())
+              << '\n';
     return 1;
   }
 
-  auto model_res = yolo::YOLOModel::create(
-      args.model_path, args.device, *provider_res, args.trt_cache_path,
-      args.labels_path, *format_res);
+  auto model_res = yolo::YOLOModel::create(args.model_path, args.device,
+                                           *provider_res, args.trt_cache_path,
+                                           args.labels_path, *format_res);
   if (!model_res) {
     std::cerr << "Error: " << yolo::YoloUtils::errorToString(model_res.error())
               << '\n';
@@ -163,13 +167,13 @@ int main(int argc, char **argv) {
     const auto pred_res =
         model.predict(frame, args.threshold, args.iou, args.max_boxes);
     if (!pred_res) {
-      std::cerr << "Error: "
-                << yolo::YoloUtils::errorToString(pred_res.error()) << '\n';
+      std::cerr << "Error: " << yolo::YoloUtils::errorToString(pred_res.error())
+                << '\n';
       return 1;
     }
-    const double current_fps =
-        pred_res->timings.total > 0.0F ? (1000.0 / pred_res->timings.total)
-                                       : 0.0;
+    const double current_fps = pred_res->timings.total > 0.0F
+                                   ? (1000.0 / pred_res->timings.total)
+                                   : 0.0;
     const auto annotated_res = yolo::YoloUtils::drawDetections(
         frame, pred_res->detections, model.getClassNames(), current_fps);
     if (!annotated_res) {
@@ -186,7 +190,7 @@ int main(int argc, char **argv) {
     }
   }
 
-  std::cout << "Done! Saved " << frame_count << " frames to: "
-            << args.output_path << '\n';
+  std::cout << "Done! Saved " << frame_count
+            << " frames to: " << args.output_path << '\n';
   return 0;
 }

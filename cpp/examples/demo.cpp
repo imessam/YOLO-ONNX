@@ -9,13 +9,14 @@ int main(int argc, char **argv) {
   const std::string model_path =
       (argc > 1) ? argv[1] : "models/onnx/yolo11n.onnx";
   const std::string labels_path = (argc > 2) ? argv[2] : "assets/coco.names";
-  const std::string image_path = (argc > 3) ? argv[3] : "assets/drone_street.jpg";
+  const std::string image_path =
+      (argc > 3) ? argv[3] : "assets/drone_street.jpg";
   const std::string device = (argc > 4) ? argv[4] : "cpu";
   const std::string output_path =
       (argc > 5) ? argv[5] : "output/demo_yolo_cpp.jpg";
 
   auto model_res = yolo::YOLOModel::create(
-      model_path, device, yolo::Provider::AUTO, "", labels_path);
+      model_path, device, onnx_rt::Provider::AUTO, "", labels_path);
   if (!model_res) {
     std::cerr << "Error: " << yolo::YoloUtils::errorToString(model_res.error())
               << '\n';

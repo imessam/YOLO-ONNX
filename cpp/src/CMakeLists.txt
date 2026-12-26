@@ -1,6 +1,7 @@
 cmake_minimum_required(VERSION 3.15...3.31)
 
 get_filename_component(YOLO_PROJECT_ROOT "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
+
 include(${YOLO_PROJECT_ROOT}/libs/CMakeLists.txt)
 include(${YOLO_PROJECT_ROOT}/cpp/cmake/common.cmake)
 
@@ -22,6 +23,14 @@ if(NOT TARGET yolo_onnx)
     $<BUILD_INTERFACE:${CMAKE_CURRENT_LIST_DIR}/../include>
     $<INSTALL_INTERFACE:include>
   )
+
+  foreach(_lib_include_dir
+  ${libs_include_yolo_onnx})
+  message("including : ${_lib_include_dir}")
+  target_include_directories(yolo_onnx PUBLIC
+        ${_lib_include_dir}
+      )
+  endforeach()
 
   target_link_libraries(yolo_onnx PUBLIC ${libs_targets_yolo_onnx})
 

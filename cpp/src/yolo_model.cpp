@@ -15,13 +15,14 @@ YOLOModel::YOLOModel(PrivateTag /*tag*/, YoloOutputFormat output_format)
     : output_format_(output_format) {}
 
 auto YOLOModel::create(std::string_view model_path, std::string_view device,
-                       Provider provider, std::string_view trt_cache_path,
+                       onnx_rt::Provider provider,
+                       std::string_view trt_cache_path,
                        std::string_view labels_path,
                        YoloOutputFormat output_format)
     -> std::expected<std::unique_ptr<YOLOModel>, YoloError> {
   auto model = std::make_unique<YOLOModel>(PrivateTag{}, output_format);
-  auto init_res = model->init(model_path, device, provider, trt_cache_path,
-                              labels_path);
+  auto init_res =
+      model->init(model_path, device, provider, trt_cache_path, labels_path);
   if (!init_res) {
     return std::unexpected(init_res.error());
   }
@@ -29,16 +30,18 @@ auto YOLOModel::create(std::string_view model_path, std::string_view device,
 }
 
 auto YOLOModel::init(std::string_view model_path, std::string_view device,
-                     Provider provider, std::string_view trt_cache_path,
+                     onnx_rt::Provider provider,
+                     std::string_view trt_cache_path,
                      std::string_view labels_path)
     -> std::expected<void, YoloError> {
   logger::info(my_name_) << "Initializing YOLO model...";
 
-  auto session_res = OnnxRuntimeSession::create(model_path, device, provider,
-                                                trt_cache_path);
+  auto session_res = onnx_rt::OnnxRuntimeSession::create(
+      model_path, device, provider, trt_cache_path);
   if (!session_res) {
     logger::err(my_name_) << "Failed to create ONNX Runtime session: "
-                          << OnnxUtils::errorToString(session_res.error());
+                          << onnx_rt::OnnxUtils::errorToString(
+                                 session_res.error());
     return std::unexpected(YoloError::ModelInitFailed);
   }
   ort_session_ = std::move(*session_res);
@@ -46,7 +49,7 @@ auto YOLOModel::init(std::string_view model_path, std::string_view device,
   const auto input_shape = ort_session_->getInputShape();
   if (input_shape.size() != TENSOR_DIMS_4D) {
     logger::err(my_name_) << "Model input must have 4D NCHW shape, got "
-                          << OnnxUtils::shapeToString(input_shape);
+                          << onnx_rt::OnnxUtils::shapeToString(input_shape);
     return std::unexpected(YoloError::InvalidModelMetadata);
   }
 
@@ -66,10 +69,11 @@ auto YOLOModel::init(std::string_view model_path, std::string_view device,
                            << " class names from " << labels_path;
   }
 
-  logger::info(my_name_)
-      << "Model resolution: " << input_width_ << "x" << input_height_
-      << " (C=" << input_channels_
-      << ", format=" << YoloUtils::outputFormatToString(output_format_) << ")";
+  logger::info(my_name_) << "Model resolution: " << input_width_ << "x"
+                         << input_height_ << " (C=" << input_channels_
+                         << ", format="
+                         << YoloUtils::outputFormatToString(output_format_)
+                         << ")";
 
   return warmup();
 }
@@ -78,7 +82,7 @@ auto YOLOModel::warmup() -> std::expected<void, YoloError> {
   const auto res = ort_session_->warmup();
   if (!res) {
     logger::err(my_name_) << "Warmup failed: "
-                          << OnnxUtils::errorToString(res.error());
+                          << onnx_rt::OnnxUtils::errorToString(res.error());
     return std::unexpected(YoloError::WarmupFailed);
   }
   return {};
@@ -108,11 +112,11 @@ auto YOLOModel::makeDetectionFromRect(const cv::Rect2f &box_f, float score,
   det.normalized_box = detectiondata::NormalizedBoundingBox(
       box_f.x * inv_w, box_f.y * inv_h, box_f.width * inv_w,
       box_f.height * inv_h);
-  det.box = detectiondata::BoundingBox(
-      static_cast<int>(std::round(box_f.x)),
-      static_cast<int>(std::round(box_f.y)),
-      static_cast<int>(std::round(box_f.width)),
-      static_cast<int>(std::round(box_f.height)));
+  det.box =
+      detectiondata::BoundingBox(static_cast<int>(std::round(box_f.x)),
+                                 static_cast<int>(std::round(box_f.y)),
+                                 static_cast<int>(std::round(box_f.width)),
+                                 static_cast<int>(std::round(box_f.height)));
   return det;
 }
 
@@ -193,8 +197,12 @@ auto YOLOModel::preprocess(const cv::Mat &image) const
 
     const auto plane_size =
         static_cast<size_t>(input_height_) * static_cast<size_t>(input_width_);
-    const std::array<int, TENSOR_DIMS_4D> dims = {1, input_channels_,
-                                                  input_height_, input_width_};
+    const std::array<int, TENSOR_DIMS_4D> dims = {
+        1,
+        input_channels_,
+        input_height_,
+        input_width_,
+    };
     result.tensor.create(static_cast<int>(dims.size()), dims.data(), CV_32F);
     auto *out_ptr = result.tensor.ptr<float>();
 
@@ -260,8 +268,14 @@ auto YOLOModel::postprocessEnd2End(const cv::Mat &raw,
     const std::span<const float> row(raw.ptr<float>(row_idx), row_cols);
     const float score = row[END2END_SCORE_IDX];
     if (score > confidence_threshold) {
-      kept.push_back({row[0], row[1], row[2], row[3], score,
-                      static_cast<int>(std::round(row[END2END_CLASS_IDX]))});
+      kept.push_back({
+          .box_x1 = row[0],
+          .box_y1 = row[1],
+          .box_x2 = row[2],
+          .box_y2 = row[3],
+          .score = score,
+          .class_id = static_cast<int>(std::round(row[END2END_CLASS_IDX])),
+      });
     }
   }
 
@@ -280,9 +294,8 @@ auto YOLOModel::postprocessEnd2End(const cv::Mat &raw,
         cand.box_x1, cand.box_y1, cand.box_x2, cand.box_y2, info, origin_width,
         origin_height);
     if (box_f.width > 0.0F && box_f.height > 0.0F) {
-      detections.push_back(makeDetectionFromRect(box_f, cand.score,
-                                                 cand.class_id, origin_width,
-                                                 origin_height));
+      detections.push_back(makeDetectionFromRect(
+          box_f, cand.score, cand.class_id, origin_width, origin_height));
     }
   }
   return detections;
@@ -294,7 +307,8 @@ auto YOLOModel::postprocessNms(const cv::Mat &raw, const LetterboxInfo &info,
                                int max_number_boxes)
     -> std::vector<detectiondata::Detection> {
   std::vector<detectiondata::Detection> detections;
-  const bool channels_first = (raw.rows < raw.cols && raw.rows >= MIN_NMS_ATTRS);
+  const bool channels_first =
+      (raw.rows < raw.cols && raw.rows >= MIN_NMS_ATTRS);
   const int num_preds = channels_first ? raw.cols : raw.rows;
   const int num_attrs = channels_first ? raw.rows : raw.cols;
   const int num_classes = num_attrs - BOX_COORD_COUNT;
@@ -354,9 +368,8 @@ auto YOLOModel::postprocessNms(const cv::Mat &raw, const LetterboxInfo &info,
     return detections;
   }
 
-  const std::vector<int> indices =
-      YoloUtils::nmsBoxes(nms_boxes, scores, confidence_threshold,
-                          iou_threshold);
+  const std::vector<int> indices = YoloUtils::nmsBoxes(
+      nms_boxes, scores, confidence_threshold, iou_threshold);
 
   const size_t limit =
       std::min(indices.size(), static_cast<size_t>(max_number_boxes));
@@ -433,7 +446,8 @@ auto YOLOModel::predict(const cv::Mat &image, float confidence_threshold,
   const auto outputs_res = ort_session_->run(prep_res->tensor);
   if (!outputs_res) {
     logger::err(my_name_) << "ONNX Runtime run failed: "
-                          << OnnxUtils::errorToString(outputs_res.error());
+                          << onnx_rt::OnnxUtils::errorToString(
+                                 outputs_res.error());
     return std::unexpected(YoloError::InferenceFailed);
   }
   const auto end_run = std::chrono::high_resolution_clock::now();
@@ -441,9 +455,9 @@ auto YOLOModel::predict(const cv::Mat &image, float confidence_threshold,
       std::chrono::duration<float, std::milli>(end_run - start_run).count();
 
   const auto start_post = std::chrono::high_resolution_clock::now();
-  auto dets_res = postProcess(*outputs_res, prep_res->info, origin_height,
-                              origin_width, confidence_threshold, iou_threshold,
-                              max_number_boxes);
+  auto dets_res =
+      postProcess(*outputs_res, prep_res->info, origin_height, origin_width,
+                  confidence_threshold, iou_threshold, max_number_boxes);
   if (!dets_res) {
     return std::unexpected(dets_res.error());
   }

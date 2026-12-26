@@ -28,14 +28,17 @@ public:
         << "  --model PATH        Path to the ONNX model file\n"
         << "  --image PATH        Path to the input image\n\n"
         << "Optional arguments:\n"
-        << "  --labels PATH       Path to class names file (e.g. assets/coco.names)\n"
+        << "  --labels PATH       Path to class names file (e.g. "
+           "assets/coco.names)\n"
         << "  --output PATH       Path to save output image (default: "
            "../output/output.jpg)\n"
         << "  --threshold FLOAT   Confidence threshold (default: 0.25)\n"
         << "  --iou FLOAT         IoU threshold for NMS (default: 0.45)\n"
         << "  --max_boxes INT     Maximum number of boxes (default: 300)\n"
-        << "  --format STRING     Output format: auto|nms|end2end (default: auto)\n"
-        << "  --device STRING     Device to use: 'gpu' or 'cpu' (default: gpu)\n"
+        << "  --format STRING     Output format: auto|nms|end2end (default: "
+           "auto)\n"
+        << "  --device STRING     Device to use: 'gpu' or 'cpu' (default: "
+           "gpu)\n"
         << "  --provider STRING   Provider filter: auto|tensorrt|cuda|cpu "
            "(default: auto)\n"
         << "  --trt-cache PATH    Optional TensorRT engine cache directory\n"
@@ -99,23 +102,25 @@ int main(int argc, char **argv) {
   }
   const YoloImageCliArgs &args = *args_opt;
 
-  const auto provider_res = yolo::OnnxUtils::providerFromString(args.provider);
+  const auto provider_res =
+      onnx_rt::OnnxUtils::providerFromString(args.provider);
   if (!provider_res) {
     std::cerr << "Error: "
-              << yolo::OnnxUtils::errorToString(provider_res.error()) << '\n';
+              << onnx_rt::OnnxUtils::errorToString(provider_res.error())
+              << '\n';
     return 1;
   }
   const auto format_res = yolo::YoloUtils::outputFormatFromString(args.format);
   if (!format_res) {
-    std::cerr << "Error: "
-              << yolo::YoloUtils::errorToString(format_res.error()) << '\n';
+    std::cerr << "Error: " << yolo::YoloUtils::errorToString(format_res.error())
+              << '\n';
     return 1;
   }
 
   std::cout << "Initializing YOLO model...\n";
-  auto model_res = yolo::YOLOModel::create(
-      args.model_path, args.device, *provider_res, args.trt_cache_path,
-      args.labels_path, *format_res);
+  auto model_res = yolo::YOLOModel::create(args.model_path, args.device,
+                                           *provider_res, args.trt_cache_path,
+                                           args.labels_path, *format_res);
   if (!model_res) {
     std::cerr << "Error: " << yolo::YoloUtils::errorToString(model_res.error())
               << '\n';
