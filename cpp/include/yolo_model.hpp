@@ -3,7 +3,6 @@
 #include "detection.h"
 #include "onnx_runtime.hpp"
 #include "utils.hpp"
-#include <cstdint>
 #include <expected>
 #include <memory>
 #include <opencv2/opencv.hpp>

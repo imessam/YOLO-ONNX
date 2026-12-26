@@ -20,12 +20,15 @@ auto YOLOModel::create(std::string_view model_path, std::string_view device,
                        std::string_view labels_path,
                        YoloOutputFormat output_format)
     -> std::expected<std::unique_ptr<YOLOModel>, YoloError> {
+
   auto model = std::make_unique<YOLOModel>(PrivateTag{}, output_format);
   auto init_res =
       model->init(model_path, device, provider, trt_cache_path, labels_path);
+
   if (!init_res) {
     return std::unexpected(init_res.error());
   }
+
   return model;
 }
 
@@ -34,16 +37,19 @@ auto YOLOModel::init(std::string_view model_path, std::string_view device,
                      std::string_view trt_cache_path,
                      std::string_view labels_path)
     -> std::expected<void, YoloError> {
+
   logger::info(my_name_) << "Initializing YOLO model...";
 
   auto session_res = onnx_rt::OnnxRuntimeSession::create(
       model_path, device, provider, trt_cache_path);
+
   if (!session_res) {
     logger::err(my_name_) << "Failed to create ONNX Runtime session: "
                           << onnx_rt::OnnxUtils::errorToString(
                                  session_res.error());
     return std::unexpected(YoloError::ModelInitFailed);
   }
+
   ort_session_ = std::move(*session_res);
 
   const auto input_shape = ort_session_->getInputShape();
@@ -100,7 +106,9 @@ auto YOLOModel::makeDetectionFromRect(const cv::Rect2f &box_f, float score,
                                       int class_id, int orig_width,
                                       int orig_height)
     -> detectiondata::Detection {
+
   detectiondata::Detection det;
+
   det.conf = score;
   det.class_id = class_id;
 
