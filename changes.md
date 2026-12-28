@@ -40,3 +40,11 @@
 - **refactor:** adopt `Template_cpp_python` CMake layout with no global `include_directories()`, no global `CMAKE_CXX_STANDARD`, and only `ENABLE_TESTS` as a top-level option (removing `cpp/cmake/common.cmake`)
 - **chore:** add root `.clang-tidy` and update `.github/workflows/ci.yml` (`submodules: recursive`, C++ Release build, `ctest`, `clang-tidy --warnings-as-errors='*'`, `pytest`, and `mkdocs build --strict`) plus `.github/workflows/deploy-docs.yml` (`submodules: recursive`)
 
+### Performance & Equivalence Updates
+
+- **perf(cpp):** letterbox in BGR before color conversion and replace the scalar HWC→CHW loop in `YOLOModel::preprocess()` with `cv::dnn::blobFromImage(..., swapRB=true, crop=false, CV_32F)` — reducing C++ GPU median preprocessing on `yolo26n` from `4.67 ms` → `1.69–1.81 ms` (2.6× faster)
+- **perf(cpp):** flip `postprocessNms()` loop order for channels-first tensors (`[1, 4+C, N]`) to a contiguous row-major class scan into `thread_local` buffers — reducing C++ GPU median postprocessing from `1.93 ms` → `1.43 ms`
+- **fix(cmake):** add `libs/OnnxRuntime/cpp/include/onnx_runtime` to `libs_include_yolo_onnx` in `libs/CMakeLists.txt` so `#include "onnx_runtime.hpp"` resolves without a directory prefix
+- **test:** add `-e` / `--end2end` flag to `tests/run_tests.sh` and `--end2end` / `--onnx <path>` auto-detection to `tests/generate_reference.py` so both standard NMS (`[1, 4+C, N]`) and end-to-end NMS-free (`[1, N, 6]`) YOLO exports pass PyTorch vs. Python ONNX vs. C++ ONNX equivalence verification
+
+

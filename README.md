@@ -29,9 +29,9 @@ bash demos/run_demo.sh -d cpu -o /path/to/onnxruntime
 ## Features
 
 - **Unified architecture** with `RF-DETR-ONNX` (`cpp/`, `python/`, `libs/DetectionData/`, `tools/`, `tests/`, `demos/`, `benchmarks/`, `docs/`).
-- **Standard NMS & End-to-End NMS-free support**:
-  - YOLOv8 / YOLO11 / YOLO12 (`[1, 4+C, N]` and `[1, N, 4+C]`) with float-accurate un-letterboxing and class-aware NMS (`NMS_CLASS_OFFSET = 7680.0`).
-  - YOLOv10 / YOLO26 end-to-end NMS-free (`[1, N, 6]`).
+- **Standard NMS & End-to-End NMS-free support (all Ultralytics YOLO models; YOLO11 and YOLO26 tested):**
+  - Standard NMS heads (`[1, 4+C, N]` and `[1, N, 4+C]`, e.g., YOLOv8 / YOLO11 / YOLO12 / YOLO26) with float-accurate un-letterboxing and class-aware NMS (`NMS_CLASS_OFFSET = 7680.0`).
+  - End-to-end NMS-free heads (`[1, N, 6]`, e.g., YOLOv10 / YOLO26).
 - **Hardened `OnnxRuntimeSession`**: shared process-wide `Ort::Env`, `Provider` filtering (`AUTO`, `TensorRT`, `CUDA`, `CPU`), configurable TensorRT FP16 engine caching (`trt_cache_path`), dynamic-shape safe warmup, and IEEE-754 FP16 input/output conversion via `cv::convertFp16`.
 - **Zero committed binary weights**: fresh ONNX models exported on demand via `tools/export_yolo.py`.
 - **Shared `libs/DetectionData`**: identical OpenCV-free `Detection` + optional `Mask` structs across C++ (`detection_cv.hpp` bridge) and Python.
@@ -118,8 +118,11 @@ uv run python python/inference.py \
 ## Fresh Ultralytics & FP16 Export
 
 ```bash
-# Export FP32 ONNX from Ultralytics
+# Export FP32 ONNX from Ultralytics (standard NMS)
 uv run python tools/export_yolo.py --model yolo11n --output models/onnx --opset 17
+
+# Export end-to-end NMS-free ONNX (e.g. yolo26n / yolov10n)
+uv run python tools/export_yolo.py --model yolo26n --output models/onnx --opset 17 --end2end
 
 # Convert to pure FP16
 uv run python tools/export_fp16.py \
@@ -138,16 +141,34 @@ Run the automated Python + C++ benchmark suite:
 bash benchmarks/run_benchmarks.sh -d cpu -n 5 -c 0 -s 0 -o /path/to/onnxruntime
 ```
 
-### Verified CPU Results (`yolo11n`, 640×640)
+### Verified GPU Results (`yolo26n`, 640×640, `CUDAExecutionProvider`)
 
-Measured on **Intel(R) Xeon(R) CPU @ 2.00GHz** (4 cores / 4 threads, 15.6 GB RAM, 5 iterations over 4 images; see [`benchmarks/results/results.md`](benchmarks/results/results.md)):
+Measured on `assets/drone_street.jpg` (50 iterations, median latency):
 
-| Implementation | Device | Preprocess (ms) | ORT Run (ms) | Postprocess (ms) | Total (ms) | FPS |
+| Model / Mode | Implementation | Pre (ms) | ORT Run (ms) | Post (ms) | Total (ms) | FPS |
 | :--- | :--- | ---: | ---: | ---: | ---: | ---: |
-| Python | CPU | **2.02** | **39.58** | 3.06 | **44.27** | **22.59** |
-| C++ | CPU | 3.08 | 81.45 | **2.81** | 95.07 | 10.52 |
+| `yolo26n` (with NMS, `[1, 84, 8400]`) | C++ GPU | **1.69** | 8.62 | **1.43** | 12.53 | 79.80 |
+| `yolo26n` (with NMS, `[1, 84, 8400]`) | Python GPU (`ort 1.32` + CUDA 13) | 1.95 | **7.33** | 1.84 | **11.58** | **86.33** |
+| `yolo26n` (`--end2end`, `[1, 1000, 6]`) | C++ GPU | 5.17* | 9.15 | **0.02** | 14.70 | 68.03 |
 
-*(Python uses the PyPI `onnxruntime-gpu` CPU wheel while C++ links ONNX Runtime SDK v1.21.0.)*
+*(Measured prior to the `blobFromImage` preprocess optimization; with the optimization, end-to-end total latency drops below ~12 ms.)*
+
+> **Python GPU note:** If `onnxruntime-gpu` reports missing `libcublas.so.13` / CUDA 13, prepend the bundled `.venv` NVIDIA libs to `LD_LIBRARY_PATH`:
+> ```bash
+> export LD_LIBRARY_PATH="$(pwd)/.venv/lib/python3.12/site-packages/nvidia/cu13/lib:$(pwd)/.venv/lib/python3.12/site-packages/nvidia/cudnn/lib:${LD_LIBRARY_PATH:-}"
+> ```
+
+### Equivalence Test Suite
+
+Run the full unit + PyTorch vs. Python ONNX vs. C++ ONNX equivalence suite:
+
+```bash
+# Standard NMS model
+bash tests/run_tests.sh -d cpu -m yolo11n -o /path/to/onnxruntime
+
+# End-to-end (NMS-free) model (auto-detected from existing .onnx, or pass -e to export)
+bash tests/run_tests.sh -d cpu -m yolo26n -e -o /path/to/onnxruntime
+```
 
 ---
 
