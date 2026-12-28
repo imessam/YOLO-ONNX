@@ -12,6 +12,5 @@ set(libs_targets_yolo_onnx
 
 set(libs_include_yolo_onnx
     ${CMAKE_CURRENT_LIST_DIR}/OnnxRuntime/cpp/include
-    ${CMAKE_CURRENT_LIST_DIR}/OnnxRuntime/cpp/include/onnx_runtime
     ${CMAKE_CURRENT_LIST_DIR}/DetectionData/cpp/include
 )
