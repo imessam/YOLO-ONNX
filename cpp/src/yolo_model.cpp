@@ -180,13 +180,13 @@ auto YOLOModel::preprocess(const cv::Mat &image) const
   }
 
   try {
-    cv::Mat rgb;
+    cv::Mat bgr;
     if (image.channels() == 3) {
-      cv::cvtColor(image, rgb, cv::COLOR_BGR2RGB);
+      bgr = image;
     } else if (image.channels() == 4) {
-      cv::cvtColor(image, rgb, cv::COLOR_BGRA2RGB);
+      cv::cvtColor(image, bgr, cv::COLOR_BGRA2BGR);
     } else if (image.channels() == 1) {
-      cv::cvtColor(image, rgb, cv::COLOR_GRAY2RGB);
+      cv::cvtColor(image, bgr, cv::COLOR_GRAY2BGR);
     } else {
       logger::err(my_name_)
           << "Unsupported input image channel count: " << image.channels();
@@ -194,7 +194,7 @@ auto YOLOModel::preprocess(const cv::Mat &image) const
     }
 
     auto letterboxed_res =
-        YoloUtils::letterBox(rgb, cv::Size(input_width_, input_height_));
+        YoloUtils::letterBox(bgr, cv::Size(input_width_, input_height_));
     if (!letterboxed_res) {
       return std::unexpected(letterboxed_res.error());
     }
@@ -203,45 +203,25 @@ auto YOLOModel::preprocess(const cv::Mat &image) const
     result.info = letterboxed_res->info;
     const cv::Mat &letterboxed = letterboxed_res->image;
 
-    const auto plane_size =
-        static_cast<size_t>(input_height_) * static_cast<size_t>(input_width_);
-    const std::array<int, TENSOR_DIMS_4D> dims = {
-        1,
-        input_channels_,
-        input_height_,
-        input_width_,
-    };
-    result.tensor.create(static_cast<int>(dims.size()), dims.data(), CV_32F);
-    auto *out_ptr = result.tensor.ptr<float>();
-
     if (input_channels_ == 1) {
+      const std::array<int, TENSOR_DIMS_4D> dims = {
+          1,
+          1,
+          input_height_,
+          input_width_,
+      };
+      result.tensor.create(static_cast<int>(dims.size()), dims.data(), CV_32F);
       cv::Mat gray;
-      cv::cvtColor(letterboxed, gray, cv::COLOR_RGB2GRAY);
-      cv::Mat plane(input_height_, input_width_, CV_32F, out_ptr);
+      cv::cvtColor(letterboxed, gray, cv::COLOR_BGR2GRAY);
+      cv::Mat plane(input_height_, input_width_, CV_32F,
+                    result.tensor.ptr<float>());
       gray.convertTo(plane, CV_32F, PIXEL_SCALE);
       return result;
     }
 
-    const std::span<float> tensor_span(out_ptr, RGB_CHANNELS * plane_size);
-    const auto r_dst = tensor_span.subspan(0U, plane_size);
-    const auto g_dst = tensor_span.subspan(plane_size, plane_size);
-    const auto b_dst = tensor_span.subspan(2U * plane_size, plane_size);
-    const auto width_sz = static_cast<size_t>(input_width_);
-
-    for (int row = 0; row < input_height_; ++row) {
-      const std::span<const uint8_t> src_row(letterboxed.ptr<uint8_t>(row),
-                                             width_sz * RGB_CHANNELS);
-      const size_t row_offset = static_cast<size_t>(row) * width_sz;
-      for (int col = 0; col < input_width_; ++col) {
-        const size_t dst_idx = row_offset + static_cast<size_t>(col);
-        const size_t src_idx = RGB_CHANNELS * static_cast<size_t>(col);
-        r_dst[dst_idx] = static_cast<float>(src_row[src_idx]) * PIXEL_SCALE;
-        g_dst[dst_idx] =
-            static_cast<float>(src_row[src_idx + 1U]) * PIXEL_SCALE;
-        b_dst[dst_idx] =
-            static_cast<float>(src_row[src_idx + 2U]) * PIXEL_SCALE;
-      }
-    }
+    cv::dnn::blobFromImage(letterboxed, result.tensor, PIXEL_SCALE, cv::Size(),
+                           cv::Scalar(), /*swapRB=*/true, /*crop=*/false,
+                           CV_32F);
     return result;
   } catch (const std::exception &exc) {
     logger::err(my_name_) << "Preprocessing failed: " << exc.what();
@@ -339,37 +319,86 @@ auto YOLOModel::postprocessNms(const cv::Mat &raw, const LetterboxInfo &info,
   const std::span<const float> base(raw.ptr<float>(), total_elems);
   const auto row_cols = static_cast<size_t>(raw.cols);
 
-  for (int pred_idx = 0; pred_idx < num_preds; ++pred_idx) {
-    const BestPred pred =
-        channels_first
-            ? extractBestChannelsFirst(base, pred_idx, num_preds, num_classes,
-                                       BOX_COORD_COUNT)
-            : extractBestChannelsLast(
-                  std::span<const float>(raw.ptr<float>(pred_idx), row_cols),
-                  num_classes, BOX_COORD_COUNT);
+  if (channels_first) {
+    thread_local std::vector<float> best_scores;
+    thread_local std::vector<int> best_classes;
+    best_scores.assign(static_cast<size_t>(num_preds), confidence_threshold);
+    best_classes.assign(static_cast<size_t>(num_preds), -1);
 
-    if (pred.best_score <= confidence_threshold || pred.best_cls < 0) {
-      continue;
+    const auto stride = static_cast<size_t>(num_preds);
+    for (int cls = 0; cls < num_classes; ++cls) {
+      const auto row_offset =
+          (static_cast<size_t>(BOX_COORD_COUNT) + static_cast<size_t>(cls)) *
+          stride;
+      const float *cls_row = base.data() + row_offset;
+      for (int pred_idx = 0; pred_idx < num_preds; ++pred_idx) {
+        const float score = cls_row[pred_idx];
+        if (score > best_scores[pred_idx]) {
+          best_scores[pred_idx] = score;
+          best_classes[pred_idx] = cls;
+        }
+      }
     }
 
-    const float box_x1 = pred.center_x - (pred.box_w * HALF);
-    const float box_y1 = pred.center_y - (pred.box_h * HALF);
-    const float box_x2 = pred.center_x + (pred.box_w * HALF);
-    const float box_y2 = pred.center_y + (pred.box_h * HALF);
+    const float *cx_row = base.data();
+    const float *cy_row = base.data() + stride;
+    const float *w_row = base.data() + (2U * stride);
+    const float *h_row = base.data() + (3U * stride);
 
-    const cv::Rect2f box_f = YoloUtils::scaleBoxFromLetterbox(
-        box_x1, box_y1, box_x2, box_y2, info, origin_width, origin_height);
-    if (box_f.width <= 0.0F || box_f.height <= 0.0F) {
-      continue;
+    for (int pred_idx = 0; pred_idx < num_preds; ++pred_idx) {
+      const int best_cls = best_classes[pred_idx];
+      if (best_cls < 0) {
+        continue;
+      }
+      const float box_w = w_row[pred_idx];
+      const float box_h = h_row[pred_idx];
+      const float box_x1 = cx_row[pred_idx] - (box_w * HALF);
+      const float box_y1 = cy_row[pred_idx] - (box_h * HALF);
+      const float box_x2 = cx_row[pred_idx] + (box_w * HALF);
+      const float box_y2 = cy_row[pred_idx] + (box_h * HALF);
+
+      const cv::Rect2f box_f = YoloUtils::scaleBoxFromLetterbox(
+          box_x1, box_y1, box_x2, box_y2, info, origin_width, origin_height);
+      if (box_f.width <= 0.0F || box_f.height <= 0.0F) {
+        continue;
+      }
+
+      const float class_offset = static_cast<float>(best_cls) * NMS_CLASS_OFFSET;
+      scaled_boxes.push_back(box_f);
+      nms_boxes.emplace_back(box_f.x + class_offset, box_f.y + class_offset,
+                             box_f.width, box_f.height);
+      scores.push_back(best_scores[pred_idx]);
+      class_ids.push_back(best_cls);
     }
+  } else {
+    for (int pred_idx = 0; pred_idx < num_preds; ++pred_idx) {
+      const BestPred pred = extractBestChannelsLast(
+          std::span<const float>(raw.ptr<float>(pred_idx), row_cols),
+          num_classes, BOX_COORD_COUNT);
 
-    const float class_offset =
-        static_cast<float>(pred.best_cls) * NMS_CLASS_OFFSET;
-    scaled_boxes.push_back(box_f);
-    nms_boxes.emplace_back(box_f.x + class_offset, box_f.y + class_offset,
-                           box_f.width, box_f.height);
-    scores.push_back(pred.best_score);
-    class_ids.push_back(pred.best_cls);
+      if (pred.best_score <= confidence_threshold || pred.best_cls < 0) {
+        continue;
+      }
+
+      const float box_x1 = pred.center_x - (pred.box_w * HALF);
+      const float box_y1 = pred.center_y - (pred.box_h * HALF);
+      const float box_x2 = pred.center_x + (pred.box_w * HALF);
+      const float box_y2 = pred.center_y + (pred.box_h * HALF);
+
+      const cv::Rect2f box_f = YoloUtils::scaleBoxFromLetterbox(
+          box_x1, box_y1, box_x2, box_y2, info, origin_width, origin_height);
+      if (box_f.width <= 0.0F || box_f.height <= 0.0F) {
+        continue;
+      }
+
+      const float class_offset =
+          static_cast<float>(pred.best_cls) * NMS_CLASS_OFFSET;
+      scaled_boxes.push_back(box_f);
+      nms_boxes.emplace_back(box_f.x + class_offset, box_f.y + class_offset,
+                             box_f.width, box_f.height);
+      scores.push_back(pred.best_score);
+      class_ids.push_back(pred.best_cls);
+    }
   }
 
   if (scaled_boxes.empty()) {

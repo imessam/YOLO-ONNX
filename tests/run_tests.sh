@@ -6,22 +6,25 @@ DEVICE="gpu"
 MODEL_NAME="yolo11n"
 CONF="0.25"
 IOU="0.45"
+END2END=0
 
 usage() {
     echo "Usage: ./run_tests.sh [OPTIONS]"
     echo "  -d <string> Device to use (gpu/cpu, default: gpu)"
     echo "  -m <name>   Ultralytics model name (default: yolo11n)"
     echo "  -o <path>   ONNX Runtime root directory (optional)"
+    echo "  -e          Export/test end-to-end (NMS-free) mode"
     echo "  -v          Enable verbose logging"
     echo "  -h          Show this help message"
     exit 0
 }
 
-while getopts "d:m:o:vh" opt; do
+while getopts "d:m:o:evh" opt; do
     case "$opt" in
         d) DEVICE=$OPTARG ;;
         m) MODEL_NAME=$OPTARG ;;
         o) ONNX_ROOT=$OPTARG ;;
+        e) END2END=1 ;;
         v) VERBOSE=1 ;;
         h) usage ;;
         *) usage ;;
@@ -56,8 +59,15 @@ uv sync --extra export --extra test
 
 echo ">>> Ensuring fresh Ultralytics ONNX model ($MODEL_NAME)..."
 ONNX_MODEL="$REPO_ROOT/models/onnx/${MODEL_NAME}.onnx"
+EXPORT_END2END_ARG=""
+REF_END2END_ARG="--onnx $ONNX_MODEL"
+if [ "$END2END" -eq 1 ]; then
+    EXPORT_END2END_ARG="--end2end"
+    REF_END2END_ARG="--end2end"
+fi
+
 if [ ! -f "$ONNX_MODEL" ]; then
-    uv run python tools/export_yolo.py --model "$MODEL_NAME" --output models/onnx --opset 17
+    uv run python tools/export_yolo.py --model "$MODEL_NAME" --output models/onnx --opset 17 $EXPORT_END2END_ARG
 fi
 
 echo ">>> Building C++ Library (Release)..."
@@ -74,7 +84,7 @@ cd "$REPO_ROOT"
 uv run pytest python/tests/
 
 echo ">>> Generating Ultralytics PyTorch Reference..."
-uv run python tests/generate_reference.py --weights "$MODEL_NAME" --assets_dir "$ASSETS_DIR" --output_dir "$RESULTS_DIR/reference" --device "$DEVICE" --threshold "$CONF" --iou "$IOU"
+uv run python tests/generate_reference.py --weights "$MODEL_NAME" --assets_dir "$ASSETS_DIR" --output_dir "$RESULTS_DIR/reference" --device "$DEVICE" --threshold "$CONF" --iou "$IOU" $REF_END2END_ARG
 
 echo ">>> Generating Python ONNX results..."
 uv run python python/tests/generate_onnx.py --model "$ONNX_MODEL" --input "$ASSETS_DIR" --device "$DEVICE" --output "$RESULTS_DIR/python_onnx" --threshold "$CONF" --iou "$IOU" $VERBOSE_PY_ARG

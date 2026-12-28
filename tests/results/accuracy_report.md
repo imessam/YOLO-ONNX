@@ -2,6 +2,6 @@
 
 | Asset | Implementation | Torch (ms) | ONNX (ms) | Speedup | Avg IOU | Status |
 | :--- | :--- | ---: | ---: | ---: | ---: | :---: |
-| drone_street | Python ONNX | 8433.16 | 70.73 | 119.2x | 0.9679 | ✅ PASS |
-| | C++ ONNX | 8433.16 | 90.97 | 92.7x | 0.9679 | ✅ PASS |
+| drone_street | Python ONNX | 1823.59 | 36.95 | 49.4x | 0.9605 | ✅ PASS |
+| | C++ ONNX | 1823.59 | 68.12 | 26.8x | 0.9605 | ✅ PASS |
 | | | | | | | |

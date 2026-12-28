@@ -60,7 +60,7 @@ public:
       vals[1 * num_preds + idx] = center_y;
       vals[2 * num_preds + idx] = box_w;
       vals[3 * num_preds + idx] = box_h;
-      vals[(4 + cls) * num_preds + idx] = score;
+      vals[((4 + cls) * num_preds) + idx] = score;
     };
 
     set_pred(0, 320.0F, 320.0F, 120.0F, 80.0F, 2, 0.92F);
@@ -234,9 +234,8 @@ TEST(ModelTest, End2EndNmsFreeModel) {
   vals[6 + 4] = 0.95F;
   vals[6 + 5] = 3.0F;
 
-  const auto path =
-      SyntheticYoloModelBuilder::write("yolo_end2end.onnx", {1, num_dets, 6},
-                                       vals);
+  const auto path = SyntheticYoloModelBuilder::write("yolo_end2end.onnx",
+                                                     {1, num_dets, 6}, vals);
   const auto model_res = YOLOModel::create(path.string(), "cpu");
   ASSERT_TRUE(model_res.has_value());
 
@@ -274,9 +273,9 @@ TEST(ModelTest, RealYolo11nIfPresent) {
   const cv::Mat img = cv::imread(image_path.string());
   ASSERT_FALSE(img.empty());
 
-  const auto model_res = YOLOModel::create(model_path.string(), "cpu",
-                                           Provider::CPU, "",
-                                           labels_path.string());
+  const auto model_res =
+      YOLOModel::create(model_path.string(), "cpu", onnx_rt::Provider::CPU, "",
+                        labels_path.string());
   ASSERT_TRUE(model_res.has_value());
   const auto pred_res = (*model_res)->predict(img, 0.25F, 0.45F, 300);
   ASSERT_TRUE(pred_res.has_value());
