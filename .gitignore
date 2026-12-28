@@ -1,68 +1,36 @@
-# Prerequisites
-*.d
+# Models
+*.onnx
+*.pth
+*.pt
+*.engine
+models/onnx/*
+models/torch/*
+models/trt_engines/*
+!models/onnx/.gitkeep
+!models/torch/.gitkeep
+!models/trt_engines/.gitkeep
+weights/
 
-# Compiled Object files
-*.slo
-*.lo
-*.o
-*.obj
+# Outputs & test results
+output/*
+!output/.gitkeep
+tests/results/python_onnx/
+tests/results/cpp_onnx/
+tests/results/reference/
+*.json
+*.mp4
 
-# Precompiled Headers
-*.gch
-*.pch
-
-# Linker files
-*.ilk
-
-# Debugger Files
-*.pdb
-
-# Compiled Dynamic libraries
-*.so
-*.dylib
-*.dll
-*.so.*
-
-# Fortran module files
-*.mod
-*.smod
-
-# Compiled Static libraries
-*.lai
-*.la
-*.a
-*.lib
-
-# Executables
-*.exe
-*.out
-*.app
-
-# Build directories
-[Bb]uild/
-[Bb]uild-*/
-cmake-build-*/
-
-# CMake generated files
-CMakeFiles/
-CMakeCache.txt
-cmake_install.cmake
-Makefile
-install_manifest.txt
-compile_commands.json
-
-# Temporary files
-*.tmp
-*.log
-*.bak
-*.swp
-
-# vcpkg
-vcpkg_installed/
-
-# debug information files
-*.dwo
-
-# test output & cache
-Testing/
+# Build & Python artifacts
+build/
+cpp/build/
+libs/onnx/
+.venv/
+__pycache__/
+.pytest_cache/
+*.pyc
+*.lock
+*.tgz
+*.egg-info
+.vscode/
 .cache/
+site/

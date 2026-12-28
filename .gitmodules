@@ -1,0 +1,8 @@
+[submodule "libs/OnnxRuntime"]
+	path = libs/OnnxRuntime
+	url = git@github.com:imessam/OnnxRuntime.git
+	branch = main
+[submodule "libs/DetectionData"]
+	path = libs/DetectionData
+	url = git@github.com:imessam/DetectionData.git
+	branch = main
